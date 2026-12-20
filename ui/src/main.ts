@@ -156,12 +156,13 @@ function snapshotMarkup(s: AppSnapshot): string {
           <div class="status-foot">${s.paused ? '<span>已暂停自动收发</span>' : onlinePeers > 0 ? `<span>${onlinePeers} 台在线，自动同步已开启</span>` : s.peers.length > 0 ? '<span>对方上线后会自动连接</span>' : '<span>配对后即可开始</span>'}</div>
         </div>
       </section>
-      ${networkMarkup}
-
-      <section class="card device-list-card">
-        <div class="card-head"><div><div class="eyebrow">信任设备</div><h2>已配对设备</h2></div><span class="count-badge">${s.peers.length}</span></div>
-        <div class="peer-list">${peerMarkup}</div>
-      </section>
+      <div class="devices-workspace">
+        <section class="card device-list-card">
+          <div class="card-head"><div><div class="eyebrow">信任设备</div><h2>已配对设备</h2></div><span class="count-badge">${s.peers.length}</span></div>
+          <div class="peer-list">${peerMarkup}</div>
+        </section>
+        ${networkMarkup}
+      </div>
     </div>`;
 
   const transferTabMarkup = `
@@ -221,7 +222,7 @@ function snapshotMarkup(s: AppSnapshot): string {
       <header class="topbar">
         <div class="brand"><div class="brand-mark">${icon('copy', 22)}</div><div><div class="brand-name">LanClip</div><div class="brand-sub">局域网剪贴板</div></div></div>
         <div class="top-actions">
-          <span class="sync-chip tone-${status.tone}"><span class="status-dot"></span>${esc(status.label)}</span>
+          ${activeTab !== 'devices' ? `<span class="sync-chip tone-${status.tone}"><span class="status-dot"></span>${esc(status.label)}</span>` : ''}
           <button class="btn ${s.paused ? 'btn-primary' : 'btn-soft'}" data-action="toggle-pause">${icon(s.paused ? 'play' : 'pause', 16)} ${s.paused ? '继续同步' : '暂停同步'}</button>
         </div>
       </header>
