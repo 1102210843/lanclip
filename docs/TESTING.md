@@ -6,7 +6,7 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| `cargo test --workspace` | 通过：core 18 项、platform 10 项、桌面 crate 2 项，共 30 项 |
+| `cargo test --workspace` | 通过：core 18 项、platform 11 项、桌面 crate 2 项，共 31 项 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --all -- --check` | 格式化后通过 |
 | `pnpm --dir ui build`（TypeScript 严格检查 + Vite） | 通过 |
@@ -14,12 +14,14 @@
 | macOS 真实剪贴板探针（`cargo run -p lanclip-platform --example clipboard_probe`） | 通过：中文 / emoji / 多行文本往返，两个文件 URL 往返，探针结束恢复原剪贴板 |
 | macOS debug 二进制启动冒烟 | 启动后无错误输出，监听 IPv4/IPv6 `45873`，随后已停止 |
 | `cargo check -p lanclip-platform --target x86_64-pc-windows-msvc` | 通过：Windows 剪贴板 / 平台适配编译检查（未链接、未运行） |
+| UDP 广播手动探针 | 通过：`BroadcastDiscovery` 监听并收到本地注入的公告，事件含对端名称、来源 IP:端口与 `Broadcast` 来源标记 |
 | `tauri build --debug --bundles app` | 成功生成 `LanClip.app`（本地 debug 产物） |
 
 自动测试覆盖：
 
 - 版本全序、进度计算、Windows 文件名规范化和路径穿越拒绝、目录 / 空目录 / 零字节 / 符号链接枚举规则。
 - 网络自检的局域网 IPv4 过滤（排除 loopback / link-local），确认接口枚举不会把无效地址算作可用网络；前端渲染和 Windows 平台依赖交叉检查通过。
+- UDP 广播发现公告的 JSON 解析、字段校验、去除控制字符、忽略自身实例、来源 IP 与公告端口组合 endpoint，单元测试与手动探针通过；真实双设备局域网发现仍需实机验证。
 - 收件箱清理决策：7 天到期、保护当前剪贴板批次、硬配额与不可行拒绝、90% 高水位清理到 80%、单次大文件不会导致无谓清空、关闭按天清理；收件箱索引忽略不存在的批次和未登记目录；自定义收件箱拒绝非空未管理目录、接受空目录并清理残留 `.incoming`。
 - SPAKE2 配对（正确码成功、错码失败、错误码被拒绝）、AEAD 方向性；完整回环 TCP 配对和 Noise `XXpsk3` 握手、加密文本消息。
 - 协议分片 / 重组、交错和越界拒绝；身份固定（wrong key 被握手拒绝）通过代码路径与 Noise 测试间接覆盖。
@@ -40,7 +42,9 @@
 
 ### 启动自检与权限
 
-- [ ] 首次启动 windows 顶部显示“启动自检”；正常 Wi-Fi 下显示检测到的接口和地址、端口、mDNS 服务，状态为就绪。
+- [ ] 首次启动设备页显示“启动自检”；正常 Wi-Fi 下显示检测到的接口和地址、端口、mDNS + UDP 广播自动发现，状态为就绪。
+- [ ] 两台设备同网段、屏蔽 mDNS 时，UDP 广播备用仍能互相出现在“添加设备”的附近设备中。
+- [ ] Windows 防火墙仅放行 TCP 45873、未放行 UDP 45874 时，自检应明确提示自动发现受限。
 - [ ] macOS 首次启动由 `Network.framework` NWBrowser 触发本地网络权限提示；允许后自检显示“已授权”且附近设备可见。拒绝后自检显示未授权/不可用，“打开网络设置”进入隐私面板；手动允许后重新检查（会重新启动 NWBrowser）并恢复。
 - [ ] macOS `mDNS` 套接字启动但权限被拒绝时，不再误显示为权限正常。
 - [ ] Windows 当前网络为“公用”时自检给出警告；改为“专用”并允许防火墙后变为就绪；“打开网络设置”打开 Windows 安全中心。

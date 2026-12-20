@@ -6,6 +6,8 @@ use std::net::Ipv4Addr;
 pub struct LanInterface {
     pub name: String,
     pub address: String,
+    /// Subnet-directed IPv4 broadcast address, when the interface exposes a usable netmask.
+    pub broadcast: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,40 +33,49 @@ pub fn inspect() -> NetworkReport {
 }
 
 pub fn lan_interfaces() -> Vec<LanInterface> {
-    let mut interfaces: Vec<LanInterface> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|interface| {
-            if interface.is_loopback() || interface.addr.is_link_local() {
-                return false;
-            }
-            let name = interface.name.to_lowercase();
-            const VIRTUAL_PREFIXES: &[&str] = &[
-                "utun", "gif", "stf", "awdl", "llw", "ap", "vmenet", "vmnet", "vboxnet", "bridge",
-                "docker", "veth", "virbr", "tun", "tap",
-            ];
-            const VIRTUAL_MARKERS: &[&str] = &[
-                "virtual",
-                "vethernet",
-                "vmware",
-                "parallels",
-                "tailscale",
-                "zerotier",
-                "hyper-v",
-            ];
-            !VIRTUAL_PREFIXES
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-                && !VIRTUAL_MARKERS.iter().any(|marker| name.contains(marker))
-        })
-        .filter_map(|interface| match interface.addr.ip() {
-            std::net::IpAddr::V4(address) if is_usable_lan_ipv4(address) => Some(LanInterface {
-                name: interface.name,
-                address: address.to_string(),
-            }),
-            _ => None,
-        })
-        .collect();
+    let mut interfaces = Vec::new();
+    for interface in if_addrs::get_if_addrs().unwrap_or_default() {
+        if interface.is_loopback() || interface.addr.is_link_local() {
+            continue;
+        }
+        let name = interface.name.to_lowercase();
+        const VIRTUAL_PREFIXES: &[&str] = &[
+            "utun", "gif", "stf", "awdl", "llw", "ap", "vmenet", "vmnet", "vboxnet", "bridge",
+            "docker", "veth", "virbr", "tun", "tap",
+        ];
+        const VIRTUAL_MARKERS: &[&str] = &[
+            "virtual",
+            "vethernet",
+            "vmware",
+            "parallels",
+            "tailscale",
+            "zerotier",
+            "hyper-v",
+        ];
+        if VIRTUAL_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+            || VIRTUAL_MARKERS.iter().any(|marker| name.contains(marker))
+        {
+            continue;
+        }
+        let if_addrs::IfAddr::V4(v4) = interface.addr else {
+            continue;
+        };
+        if !is_usable_lan_ipv4(v4.ip) {
+            continue;
+        }
+        let mask = u32::from(v4.netmask);
+        let broadcast = v4
+            .broadcast
+            .map(|address| address.to_string())
+            .or_else(|| (mask != 0).then(|| Ipv4Addr::from(u32::from(v4.ip) | !mask).to_string()));
+        interfaces.push(LanInterface {
+            name: interface.name,
+            address: v4.ip.to_string(),
+            broadcast,
+        });
+    }
     interfaces.sort_by(|a, b| a.name.cmp(&b.name).then(a.address.cmp(&b.address)));
     interfaces.dedup();
     interfaces

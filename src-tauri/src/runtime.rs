@@ -8,7 +8,9 @@ use lanclip_core::{
 };
 use lanclip_platform::{
     config::{self, AppConfig},
-    discovery::{self, DiscoveredService, Discovery, DiscoveryEvent},
+    discovery::{
+        self, BroadcastDiscovery, DiscoveredService, Discovery, DiscoveryEvent, DiscoverySource,
+    },
     net::{self, Prelude},
     network::{self, LocalNetworkPermission, NetworkReport},
     pairing::{self, PairOutcome},
@@ -50,8 +52,12 @@ static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
 pub(crate) enum RuntimeEvent {
     ClipboardChanged(ClipboardSnapshot),
     DiscoveryFound(DiscoveredService),
-    DiscoveryLost(String),
+    DiscoveryLost {
+        fullname: String,
+        source: DiscoverySource,
+    },
     DiscoveryUnavailable(String),
+    BroadcastUnavailable(String),
     PairIncoming {
         stream: TcpStream,
         address: SocketAddr,
@@ -237,9 +243,11 @@ struct Runtime {
     autostart: bool,
     port: u16,
     addresses: Vec<String>,
-    nearby: HashMap<String, DiscoveredService>,
+    nearby: HashMap<(String, DiscoverySource), DiscoveredService>,
     mdns_available: bool,
     mdns_error: Option<String>,
+    broadcast_available: bool,
+    broadcast_error: Option<String>,
     epoch: Epoch,
     counter: u64,
     current_version: Option<Version>,
@@ -393,6 +401,8 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         nearby: HashMap::new(),
         mdns_available: true,
         mdns_error: None,
+        broadcast_available: true,
+        broadcast_error: None,
         epoch: random_epoch(),
         counter: 0,
         current_version: None,
@@ -556,23 +566,33 @@ impl Runtime {
                 ),
             });
         }
-        if self.mdns_available {
+        if self.mdns_available || self.broadcast_available {
+            let detail = match (self.mdns_available, self.broadcast_available) {
+                (true, true) => {
+                    "mDNS 与局域网 UDP 广播自动发现均已启动；附近设备会显示在“添加设备”中。"
+                }
+                (true, false) => "mDNS 服务已启动（UDP 广播备用不可用，不影响发现）。",
+                (false, true) => "mDNS 不可用，已启用局域网 UDP 广播自动发现作为备用。",
+                (false, false) => unreachable!(),
+            };
             items.push(NetworkCheckItem {
                 id: "mdns".into(),
                 label: "自动发现".into(),
                 status: "ok".into(),
-                detail: "mDNS 服务已启动；会在“添加设备”的附近设备中显示同一局域网内的 LanClip。"
-                    .into(),
+                detail: detail.into(),
             });
         } else {
+            let mdns = self
+                .mdns_error
+                .clone()
+                .unwrap_or_else(|| "mDNS 未能启动".into());
+            let broadcast = self
+                .broadcast_error
+                .clone()
+                .unwrap_or_else(|| "UDP 广播未能启动".into());
             items.push(NetworkCheckItem {
-                id: "mdns".into(),
-                label: "自动发现".into(),
-                status: "error".into(),
-                detail: self
-                    .mdns_error
-                    .clone()
-                    .unwrap_or_else(|| "mDNS 未能启动；请用手动输入 IP:端口 的方式配对。".into()),
+                id: "mdns".into(), label: "自动发现".into(), status: "error".into(),
+                detail: format!("{mdns}；{broadcast}。请检查防火墙是否允许局域网 UDP 5353 / 45874，或手动输入 IP:端口 配对。"),
             });
         }
         if let Some(firewall) = &report.firewall {
@@ -643,16 +663,31 @@ impl Runtime {
                 .cmp(&b.name.to_lowercase())
                 .then(a.id.cmp(&b.id))
         });
-        let mut nearby: Vec<NearbyView> = self
-            .nearby
-            .values()
-            .map(|service| NearbyView {
-                fullname: service.fullname.clone(),
-                name: service.name.clone(),
-                endpoints: service.endpoints.clone(),
-                compatible: service.protocol == PROTOCOL_VERSION,
-            })
-            .collect();
+        let mut grouped: HashMap<String, NearbyView> = HashMap::new();
+        for service in self.nearby.values() {
+            let entry = grouped
+                .entry(service.fullname.clone())
+                .or_insert_with(|| NearbyView {
+                    fullname: service.fullname.clone(),
+                    name: service.name.clone(),
+                    endpoints: Vec::new(),
+                    compatible: false,
+                });
+            if !service.name.trim().is_empty() {
+                entry.name = service.name.clone();
+            }
+            entry.compatible |= service.protocol == PROTOCOL_VERSION;
+            for endpoint in &service.endpoints {
+                if !entry.endpoints.contains(endpoint) {
+                    entry.endpoints.push(endpoint.clone());
+                }
+            }
+        }
+        let mut nearby: Vec<NearbyView> = grouped.into_values().collect();
+        for view in &mut nearby {
+            view.endpoints.sort();
+            view.endpoints.dedup();
+        }
         nearby.sort_by(|a, b| a.name.cmp(&b.name).then(a.fullname.cmp(&b.fullname)));
         let transfers = self.current_transfers();
         AppSnapshot {
@@ -747,9 +782,17 @@ impl Runtime {
                 }
             }
         }
+        let discovery_instance = discovery::new_instance_name();
         spawn_discovery(
             self.config.clean_device_name(),
             self.port,
+            discovery_instance.clone(),
+            self.events.clone(),
+        );
+        spawn_broadcast_discovery(
+            self.config.clean_device_name(),
+            self.port,
+            discovery_instance,
             self.events.clone(),
         );
         let mut ticker = tokio::time::interval(TICK);
@@ -828,10 +871,19 @@ impl Runtime {
         match event {
             RuntimeEvent::ClipboardChanged(snapshot) => self.handle_local_snapshot(snapshot).await,
             RuntimeEvent::DiscoveryFound(service) => {
-                self.mdns_available = true;
-                self.mdns_error = None;
+                match service.source {
+                    DiscoverySource::Mdns => {
+                        self.mdns_available = true;
+                        self.mdns_error = None;
+                    }
+                    DiscoverySource::Broadcast => {
+                        self.broadcast_available = true;
+                        self.broadcast_error = None;
+                    }
+                }
                 let compatible = service.protocol == PROTOCOL_VERSION;
-                self.nearby.insert(service.fullname.clone(), service);
+                self.nearby
+                    .insert((service.fullname.clone(), service.source), service);
                 if compatible {
                     for value in self.next_dial.values_mut() {
                         *value = Instant::now();
@@ -839,13 +891,18 @@ impl Runtime {
                 }
                 self.dirty = true;
             }
-            RuntimeEvent::DiscoveryLost(fullname) => {
-                self.nearby.remove(&fullname);
+            RuntimeEvent::DiscoveryLost { fullname, source } => {
+                self.nearby.remove(&(fullname, source));
                 self.dirty = true;
             }
             RuntimeEvent::DiscoveryUnavailable(message) => {
                 self.mdns_available = false;
                 self.mdns_error = Some(message);
+                self.dirty = true;
+            }
+            RuntimeEvent::BroadcastUnavailable(message) => {
+                self.broadcast_available = false;
+                self.broadcast_error = Some(message);
                 self.dirty = true;
             }
             RuntimeEvent::PairIncoming { stream, address } => {
@@ -2858,27 +2915,73 @@ fn spawn_accept_loop(listener: TcpListener, events: mpsc::UnboundedSender<Runtim
     });
 }
 
-fn spawn_discovery(device_name: String, port: u16, events: mpsc::UnboundedSender<RuntimeEvent>) {
+fn spawn_discovery(
+    device_name: String,
+    port: u16,
+    instance: String,
+    events: mpsc::UnboundedSender<RuntimeEvent>,
+) {
     std::thread::Builder::new()
         .name("lanclip-mdns".into())
-        .spawn(move || match Discovery::start(&device_name, port) {
-            Ok(discovery) => loop {
-                match discovery.events.recv() {
-                    Ok(DiscoveryEvent::Found(service)) => {
-                        if events.send(RuntimeEvent::DiscoveryFound(service)).is_err() {
-                            break;
+        .spawn(
+            move || match Discovery::start_with_instance(&device_name, port, &instance) {
+                Ok(discovery) => loop {
+                    match discovery.events.recv() {
+                        Ok(DiscoveryEvent::Found(service)) => {
+                            if events.send(RuntimeEvent::DiscoveryFound(service)).is_err() {
+                                break;
+                            }
                         }
-                    }
-                    Ok(DiscoveryEvent::Lost(fullname)) => {
-                        if events.send(RuntimeEvent::DiscoveryLost(fullname)).is_err() {
-                            break;
+                        Ok(DiscoveryEvent::Lost { fullname, source }) => {
+                            if events
+                                .send(RuntimeEvent::DiscoveryLost { fullname, source })
+                                .is_err()
+                            {
+                                break;
+                            }
                         }
+                        Err(_) => break,
                     }
-                    Err(_) => break,
+                },
+                Err(error) => {
+                    let _ = events.send(RuntimeEvent::DiscoveryUnavailable(error));
                 }
             },
-            Err(error) => {
-                let _ = events.send(RuntimeEvent::DiscoveryUnavailable(error));
+        )
+        .ok();
+}
+
+fn spawn_broadcast_discovery(
+    device_name: String,
+    port: u16,
+    instance: String,
+    events: mpsc::UnboundedSender<RuntimeEvent>,
+) {
+    std::thread::Builder::new()
+        .name("lanclip-broadcast".into())
+        .spawn(move || {
+            match BroadcastDiscovery::start_with_instance(&device_name, port, &instance) {
+                Ok(discovery) => loop {
+                    match discovery.events.recv() {
+                        Ok(DiscoveryEvent::Found(service)) => {
+                            if events.send(RuntimeEvent::DiscoveryFound(service)).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(DiscoveryEvent::Lost { fullname, source }) => {
+                            if events
+                                .send(RuntimeEvent::DiscoveryLost { fullname, source })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                },
+                Err(error) => {
+                    let _ = events.send(RuntimeEvent::BroadcastUnavailable(error));
+                }
             }
         })
         .ok();
