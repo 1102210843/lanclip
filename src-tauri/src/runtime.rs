@@ -47,6 +47,8 @@ pub const STATE_EVENT: &str = "lanclip-state";
 const TICK: Duration = Duration::from_millis(250);
 const PAIR_TTL: Duration = Duration::from_secs(120);
 const DIAL_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CLIPBOARD_HISTORY: usize = 50;
+const MAX_CLIPBOARD_HISTORY_BYTES: usize = 512 * 1024;
 static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) enum RuntimeEvent {
@@ -204,6 +206,15 @@ struct IncomingCurrent {
     offset: u64,
 }
 
+#[derive(Clone)]
+struct ClipboardHistoryEntry {
+    id: u64,
+    data: ClipboardData,
+    source: String,
+    at_ms: u64,
+    version: Option<Version>,
+}
+
 enum PairingUi {
     Offering {
         attempt: u64,
@@ -252,6 +263,8 @@ struct Runtime {
     counter: u64,
     current_version: Option<Version>,
     clipboard_initialized: bool,
+    clipboard_history: Vec<ClipboardHistoryEntry>,
+    clipboard_history_next_id: u64,
     activity: Option<ActivityView>,
     pairing_attempt: u64,
     pairing: Option<PairingUi>,
@@ -270,6 +283,61 @@ struct Runtime {
     local_network_permission: LocalNetworkPermission,
     last_published: Option<String>,
     dirty: bool,
+}
+
+fn clipboard_data_available(data: &ClipboardData) -> bool {
+    match data {
+        ClipboardData::Text(_) => true,
+        ClipboardData::Files(paths) => {
+            !paths.is_empty() && paths.iter().all(|path| std::path::Path::new(path).exists())
+        }
+    }
+}
+
+fn clipboard_history_cost(data: &ClipboardData) -> usize {
+    match data {
+        ClipboardData::Text(text) => text.len(),
+        ClipboardData::Files(paths) => paths.iter().map(String::len).sum(),
+    }
+}
+
+fn clipboard_preview(data: &ClipboardData) -> (&'static str, String) {
+    match data {
+        ClipboardData::Text(text) => {
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut preview: String = flat.chars().take(360).collect();
+            if flat.chars().count() > 360 {
+                preview.push('…');
+            }
+            if preview.is_empty() {
+                preview = "（空白文本）".into();
+            }
+            ("text", preview)
+        }
+        ClipboardData::Files(paths) => {
+            let names: Vec<String> = paths
+                .iter()
+                .map(|path| {
+                    std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| path.clone())
+                })
+                .collect();
+            let mut preview = names
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if names.len() > 4 {
+                preview.push_str(&format!(" 等 {} 项", names.len()));
+            }
+            ("files", preview)
+        }
+    }
 }
 
 fn now_ms() -> u64 {
@@ -326,6 +394,7 @@ fn initial_snapshot(
         progress: ProgressSummary::default(),
         pairing: None,
         activity: None,
+        clipboard_history: Vec::new(),
         network_check: NetworkCheckView::checking(),
         fatal_error: None,
     }
@@ -407,6 +476,8 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         counter: 0,
         current_version: None,
         clipboard_initialized: false,
+        clipboard_history: Vec::new(),
+        clipboard_history_next_id: 1,
         activity: None,
         pairing_attempt: 0,
         pairing: None,
@@ -711,6 +782,7 @@ impl Runtime {
             transfers,
             pairing: self.pair_view(),
             activity: self.activity.clone(),
+            clipboard_history: self.clipboard_history_view(),
             network_check: self.network_view(),
             fatal_error: None,
         }
@@ -1541,12 +1613,96 @@ impl Runtime {
         }
     }
 
+    fn clipboard_history_view(&self) -> Vec<ClipboardHistoryView> {
+        self.clipboard_history
+            .iter()
+            .map(|entry| {
+                let (kind, preview) = clipboard_preview(&entry.data);
+                ClipboardHistoryView {
+                    id: entry.id,
+                    kind: kind.into(),
+                    preview,
+                    source: entry.source.clone(),
+                    at_ms: entry.at_ms,
+                    is_current: self.current_version == entry.version,
+                    available: clipboard_data_available(&entry.data),
+                }
+            })
+            .collect()
+    }
+
+    /// Keeps at most 50 session-only entries within a small text budget. A repeated
+    /// copy moves the existing content to the top instead of creating a duplicate.
+    fn remember_clipboard(
+        &mut self,
+        data: ClipboardData,
+        source: String,
+        version: Option<Version>,
+    ) {
+        let empty = match &data {
+            ClipboardData::Text(text) => text.is_empty(),
+            ClipboardData::Files(paths) => paths.is_empty(),
+        };
+        let cost = clipboard_history_cost(&data);
+        if empty || cost > MAX_CLIPBOARD_HISTORY_BYTES {
+            return;
+        }
+        self.clipboard_history.retain(|entry| entry.data != data);
+        let id = self.clipboard_history_next_id;
+        self.clipboard_history_next_id = self.clipboard_history_next_id.wrapping_add(1).max(1);
+        self.clipboard_history.insert(
+            0,
+            ClipboardHistoryEntry {
+                id,
+                data,
+                source,
+                at_ms: now_ms(),
+                version,
+            },
+        );
+        let mut total = 0usize;
+        let mut keep = 0usize;
+        for entry in &self.clipboard_history {
+            if keep >= MAX_CLIPBOARD_HISTORY {
+                break;
+            }
+            let entry_cost = clipboard_history_cost(&entry.data);
+            if keep > 0 && total + entry_cost > MAX_CLIPBOARD_HISTORY_BYTES {
+                break;
+            }
+            total += entry_cost;
+            keep += 1;
+        }
+        self.clipboard_history.truncate(keep);
+        self.dirty = true;
+    }
+
+    fn remember_snapshot(
+        &mut self,
+        snapshot: &ClipboardSnapshot,
+        source: String,
+        version: Option<Version>,
+    ) {
+        if snapshot.sensitive {
+            return;
+        }
+        if let Some(data) = snapshot.data.clone() {
+            self.remember_clipboard(data, source, version);
+        }
+    }
+
     async fn handle_local_snapshot(&mut self, snapshot: ClipboardSnapshot) {
         if !self.clipboard_initialized {
             self.clipboard_initialized = true;
+            self.remember_snapshot(&snapshot, "本机".into(), None);
             return;
         }
+        self.begin_local_intent(snapshot).await;
+    }
+
+    async fn begin_local_intent(&mut self, snapshot: ClipboardSnapshot) {
         let version = self.bump_local_intent();
+        self.remember_snapshot(&snapshot, "本机".into(), Some(version));
         self.cancel_outgoing_all(true, CancelReason::Superseded);
         self.drop_incoming(Some(CancelReason::Superseded), None);
         if self.paused {
@@ -1556,6 +1712,44 @@ impl Runtime {
         if let Err(message) = self.dispatch_snapshot(snapshot, version, None, false) {
             self.set_activity("本次复制未共享", Some(message), false);
         }
+    }
+
+    async fn use_clipboard_history_entry(&mut self, id: u64) -> Result<(), String> {
+        let Some(data) = self
+            .clipboard_history
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.data.clone())
+        else {
+            return Err("这条剪贴板记录已不存在".into());
+        };
+        if !clipboard_data_available(&data) {
+            self.set_activity(
+                "无法使用这条文件记录",
+                Some("文件已被移动或删除".into()),
+                false,
+            );
+            return Err("文件已被移动或删除".into());
+        }
+        let write = match &data {
+            ClipboardData::Text(text) => self.clipboard.write_text(text.clone()).await,
+            ClipboardData::Files(paths) => {
+                self.clipboard
+                    .write_files(paths.iter().map(PathBuf::from).collect())
+                    .await
+            }
+        };
+        if let Err(error) = write {
+            self.set_activity("无法写入本机剪贴板", Some(error.clone()), false);
+            return Err(error);
+        }
+        self.begin_local_intent(ClipboardSnapshot {
+            sequence: 0,
+            sensitive: false,
+            data: Some(data),
+        })
+        .await;
+        Ok(())
     }
 
     fn dispatch_snapshot(
@@ -1892,6 +2086,12 @@ impl Runtime {
                 Ok(())
             }
             UiCommand::OpenNetworkSettings => network::open_network_settings(),
+            UiCommand::UseClipboardEntry { id } => self.use_clipboard_history_entry(id).await,
+            UiCommand::ClearClipboardHistory => {
+                self.clipboard_history.clear();
+                self.dirty = true;
+                Ok(())
+            }
             UiCommand::OpenInbox => {
                 config::ensure_inbox(&self.config.inbox_path())?;
                 open::that(self.config.inbox_path()).map_err(|e| format!("无法打开收件箱：{e}"))?;
@@ -2002,11 +2202,12 @@ impl Runtime {
         }
         self.drop_incoming(Some(CancelReason::Superseded), None);
         let name = self.peer_name(peer);
-        match self.clipboard.write_text(text).await {
+        match self.clipboard.write_text(text.clone()).await {
             Ok(_) => {
                 self.cancel_outgoing_all(true, CancelReason::Superseded);
                 self.current_version = Some(version);
                 self.counter = self.counter.max(version.counter);
+                self.remember_clipboard(ClipboardData::Text(text), name.clone(), Some(version));
                 self.send_ack(peer, event_id, AckStatus::Applied, None);
                 self.set_activity(format!("已接收来自 {name} 的文本"), None, true);
             }
@@ -2603,6 +2804,10 @@ impl Runtime {
             return;
         }
         let name = self.peer_name(peer);
+        let history_paths: Vec<String> = clipboard_paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
         match self.clipboard.write_files(clipboard_paths).await {
             Ok(_) => {
                 let Some(inc) = self.incoming.take() else {
@@ -2612,6 +2817,11 @@ impl Runtime {
                 self.cancel_outgoing_all(true, CancelReason::Superseded);
                 self.current_version = Some(inc.version);
                 self.counter = self.counter.max(inc.version.counter);
+                self.remember_clipboard(
+                    ClipboardData::Files(history_paths),
+                    name.clone(),
+                    Some(inc.version),
+                );
                 self.inbox_used_bytes = self
                     .inbox_used_bytes
                     .saturating_add(inc.prepared.total_bytes);
@@ -3087,4 +3297,30 @@ fn format_bytes(bytes: u64) -> String {
         return format!("{:.1} MiB", bytes as f64 / (KIB * KIB) as f64);
     }
     format!("{:.2} GiB", bytes as f64 / (KIB * KIB * KIB) as f64)
+}
+
+#[cfg(test)]
+mod clipboard_history_tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_preview_is_compact_and_named() {
+        let (kind, preview) = clipboard_preview(&ClipboardData::Text("  first\n\nsecond  ".into()));
+        assert_eq!(kind, "text");
+        assert_eq!(preview, "first second");
+        let (kind, preview) = clipboard_preview(&ClipboardData::Files(vec![
+            "/tmp/report.pdf".into(),
+            "/tmp/notes.txt".into(),
+        ]));
+        assert_eq!(kind, "files");
+        assert_eq!(preview, "report.pdf · notes.txt");
+    }
+
+    #[test]
+    fn clipboard_history_availability_checks_files() {
+        assert!(clipboard_data_available(&ClipboardData::Text("x".into())));
+        assert!(!clipboard_data_available(&ClipboardData::Files(vec![
+            "/this-lanclip-history-path-does-not-exist".into(),
+        ])));
+    }
 }

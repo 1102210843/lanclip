@@ -96,6 +96,21 @@ pub struct ActivityView {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ClipboardHistoryView {
+    pub id: u64,
+    /// "text" or "files".
+    pub kind: String,
+    /// Short one-line preview; the full content stays in the runtime.
+    pub preview: String,
+    /// Local computer or the peer name this copy came from.
+    pub source: String,
+    pub at_ms: u64,
+    pub is_current: bool,
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
     pub device: DeviceView,
     pub paused: bool,
@@ -113,6 +128,7 @@ pub struct AppSnapshot {
     pub progress: ProgressSummary,
     pub pairing: Option<PairingView>,
     pub activity: Option<ActivityView>,
+    pub clipboard_history: Vec<ClipboardHistoryView>,
     pub network_check: NetworkCheckView,
     pub fatal_error: Option<String>,
 }
@@ -137,4 +153,6 @@ pub enum UiCommand {
     RecheckNetwork,
     OpenNetworkSettings,
     OpenInbox,
+    UseClipboardEntry { id: u64 },
+    ClearClipboardHistory,
 }

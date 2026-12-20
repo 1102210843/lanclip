@@ -2,7 +2,7 @@
 
 ## 保护什么
 
-- 无账号、无云端、无遥测。数据仅在已配对设备之间的局域网 TCP 连接中传输；不写正文 / 文件数据日志，不把正文或文件内容发送给 WebView。
+- 无账号、无云端、无遥测。数据仅在已配对设备之间的局域网 TCP 连接中传输；不写正文 / 文件数据日志。完整剪贴板正文不发送给 WebView；剪贴板列表只通过状态发送最多 360 字符的预览，完整内容由 Rust 运行时在“复制”时写回系统剪贴板。
 - 防止局域网被动窃听、篡改和重放：Noise 会话每次临时协商，使用 ChaChaPoly + BLAKE2s，应用帧带协议层序号 / 事件 id / 版本检查。
 - 防止未配对设备注入：必须先成功输入一次性配对码，经 SPAKE2 和 AEAD 确认，并保存该设备固定公钥及独立 PSK；后续会话需同时通过固定公钥和 PSK。
 - 防止离线猜配对码：传输的是 SPAKE2 消息，不是配对码或其快速哈希。
@@ -31,7 +31,7 @@ macOS 检查 `org.nspasteboard.ConcealedType`、`org.nspasteboard.TransientType`
 
 ## 本地数据
 
-- 配置位置：macOS `~/Library/Application Support/io.lanclip.desktop/config.json`，Windows `%APPDATA%\io.lanclip.desktop\config.json`。只含设备名称、对端公钥 / 地址 / 启用状态和收件箱设置，不含剪贴板正文和历史。
+- 配置位置：macOS `~/Library/Application Support/io.lanclip.desktop/config.json`，Windows `%APPDATA%\io.lanclip.desktop\config.json`。只含设备名称、对端公钥 / 地址 / 启用状态和收件箱设置，不含剪贴板正文。剪贴板列表只存在运行时内存，不写配置、不持久化，退出即清空；敏感 / 临时剪贴板不会进入列表。
 - 钥匙串 service：`io.lanclip.desktop`。账户 `device-identity-v1` 存身份，`peer-psk-v1-<id>` 存每对设备的 PSK。解除配对会删本地 PSK，并尽力通过已连接会话通知对端删除记录；离线对端可能保留旧记录，但本机不再信任它，所以不能建立会话。
 - 收件箱是用户可见文件副本，包含收到的原始内容。自定义位置只接受空文件夹或已有 LanClip 批次索引的文件夹，避免把无关目录纳入扫描或让 `.incoming` 清理碰到其他程序的文件。默认 7 天后自动删除已接收批次；配额 90% 高水位时清理到约 80%，配额本身限制新接收。当前剪贴板引用的批次和正在发送的源文件受保护；手动清理、改变收件箱或之后替换剪贴板会使旧引用失效。清理只删除 `.lanclip-batches.json` 中登记且位于收件箱下的批次，不删除未知的收件箱文件。
 - 应用自己的剪贴板写入标识仅保存在内存中，是 SHA-256 指纹，用于跳过自己造成的变化，不会写入磁盘。

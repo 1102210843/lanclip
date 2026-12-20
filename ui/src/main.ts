@@ -13,11 +13,12 @@ interface NetworkCheckItem { id: string; label: string; status: 'ok' | 'info' | 
 interface NetworkCheckView { status: 'checking' | 'ready' | 'attention'; summary: string; items: NetworkCheckItem[]; checkedAtMs: number | null; canOpenSettings: boolean }
 interface TransferView { id: string; peerId: string; peerName: string; direction: 'send' | 'receive'; phase: 'preparing' | 'transferring' | 'finalizing'; bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number }
 interface ProgressSummary { percent: number | null; bytesDone: number; bytesTotal: number; activeCount: number; preparing: boolean }
-interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; networkCheck: NetworkCheckView; fatalError: string | null }
+interface ClipboardHistoryView { id: number; kind: 'text' | 'files'; preview: string; source: string; atMs: number; isCurrent: boolean; available: boolean }
+interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; clipboardHistory: ClipboardHistoryView[]; networkCheck: NetworkCheckView; fatalError: string | null }
 type UiCommand = { kind: string; [key: string]: unknown };
 
-type TabId = 'devices' | 'transfers' | 'settings';
-const TAB_IDS: TabId[] = ['devices', 'transfers', 'settings'];
+type TabId = 'devices' | 'clipboard' | 'transfers' | 'settings';
+const TAB_IDS: TabId[] = ['devices', 'clipboard', 'transfers', 'settings'];
 let snapshot: AppSnapshot | null = null;
 const ui: { pairingOpen: boolean; address: string; code: string; error: string; quotaValue: string; inboxDir: string; networkDetailsOpen: boolean; activeTab: TabId } = { pairingOpen: false, address: '', code: '', error: '', quotaValue: '', inboxDir: '', networkDetailsOpen: false, activeTab: 'devices' };
 
@@ -52,6 +53,7 @@ function icon(name: string, size = 20): string {
     x: '<path d="m6 6 12 12M18 6 6 18"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.5a7 7 0 0 0 .1-1Z"/>',
     transfer: '<path d="M7 7h11l-3-3M17 17H6l3 3M18 7l-3-3M6 17l3 3"/>',
+    trash: '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
   };
   return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] ?? ''}</svg>`;
 }
@@ -95,7 +97,7 @@ function snapshotMarkup(s: AppSnapshot): string {
       </article>`).join('');
 
   const transferMarkup = s.transfers.length === 0
-    ? `<div class="quiet-state"><div class="quiet-icon">${icon('arrowUp', 22)}${icon('arrowDown', 22)}</div><div><strong>传输是即时的</strong><p>发送文件时，这里和系统托盘会显示经过校验的传输进度。文本和文件都不会进入历史记录。</p></div></div>`
+    ? `<div class="quiet-state"><div class="quiet-icon">${icon('arrowUp', 22)}${icon('arrowDown', 22)}</div><div><strong>传输是即时的</strong><p>发送文件时，这里和系统托盘会显示经过校验的传输进度。最近的剪贴板条目只保存在“剪贴板”页，退出应用后清空。</p></div></div>`
     : s.transfers.map((t) => {
       const pct = transferPercent(t);
       const direction = t.direction === 'send' ? '发送到' : '接收自';
@@ -165,6 +167,27 @@ function snapshotMarkup(s: AppSnapshot): string {
       </div>
     </div>`;
 
+  const clipboardTabMarkup = `
+    <div class="tab-panel" id="panel-clipboard" role="tabpanel" aria-label="剪贴板">
+      <div class="page-heading">
+        <div><div class="eyebrow">本次运行</div><h1>剪贴板</h1><p>最近复制和收到的文本、文件会收集在这里。最多保留 50 条，退出应用后清空；点“复制”会像重新复制一样同步给在线设备。</p></div>
+      </div>
+      <section class="card clipboard-card">
+        <div class="card-head"><div><div class="eyebrow">最近记录</div><h2>剪贴板列表</h2></div><div class="clipboard-card-actions"><span class="count-badge">${s.clipboardHistory.length}</span><button class="btn btn-small btn-quiet" data-action="clear-clipboard-history" ${s.clipboardHistory.length === 0 ? 'disabled' : ''}>${icon('trash', 14)} 清空列表</button></div></div>
+        ${s.clipboardHistory.length === 0 ? `<div class="empty-state clipboard-empty"><div class="empty-orb">${icon('copy', 28)}</div><h3>还没有剪贴板记录</h3><p>复制纯文本或文件后，会出现在这里。敏感或临时内容不会记录。</p></div>` : `<div class="clipboard-list">${s.clipboardHistory.map((item) => {
+          const fromLocal = item.source === '本机';
+          return `<article class="clipboard-row ${item.isCurrent ? 'is-current' : ''} ${item.available ? '' : 'is-missing'}">
+            <div class="clipboard-kind clipboard-kind-${item.kind}">${icon(item.kind === 'text' ? 'copy' : 'folder', 18)}</div>
+            <div class="clipboard-body">
+              <div class="clipboard-preview">${esc(item.preview)}</div>
+              <div class="clipboard-meta"><span>${item.kind === 'text' ? '文本' : '文件'}</span><span>${fromLocal ? '本机' : `来自 ${esc(item.source)}`}</span><span>${new Date(item.atMs).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>${item.isCurrent ? '<span class="current-pill">当前</span>' : ''}${item.available ? '' : '<span class="missing-pill">文件已不可用</span>'}</div>
+            </div>
+            <button class="btn btn-small btn-soft" data-action="use-clipboard-entry" data-id="${item.id}" ${item.available ? '' : 'disabled'}>${icon('copy', 14)} 复制</button>
+          </article>`;
+        }).join('')}</div>`}
+      </section>
+    </div>`;
+
   const transferTabMarkup = `
     <div class="tab-panel" id="panel-transfers" role="tabpanel" aria-label="传输">
       <div class="page-heading">
@@ -229,6 +252,7 @@ function snapshotMarkup(s: AppSnapshot): string {
       <div class="tabbar">
         <div class="tabs" role="tablist" aria-label="主导航">
           <button class="tab ${activeTab === 'devices' ? 'active' : ''}" id="tab-devices" role="tab" aria-controls="panel-devices" aria-selected="${activeTab === 'devices'}" tabindex="${activeTab === 'devices' ? 0 : -1}" data-action="switch-tab" data-tab="devices">${icon('laptop', 16)} 设备${s.peers.length > 0 ? `<span class="tab-count">${s.peers.length}</span>` : ''}</button>
+          <button class="tab ${activeTab === 'clipboard' ? 'active' : ''}" id="tab-clipboard" role="tab" aria-controls="panel-clipboard" aria-selected="${activeTab === 'clipboard'}" tabindex="${activeTab === 'clipboard' ? 0 : -1}" data-action="switch-tab" data-tab="clipboard">${icon('copy', 16)} 剪贴板${s.clipboardHistory.length > 0 ? `<span class="tab-count">${s.clipboardHistory.length}</span>` : ''}</button>
           <button class="tab ${activeTab === 'transfers' ? 'active' : ''}" id="tab-transfers" role="tab" aria-controls="panel-transfers" aria-selected="${activeTab === 'transfers'}" tabindex="${activeTab === 'transfers' ? 0 : -1}" data-action="switch-tab" data-tab="transfers">${icon('transfer', 16)} 传输${s.progress.activeCount > 0 ? `<span class="tab-count accent">${s.progress.activeCount}</span>` : ''}</button>
           <button class="tab ${activeTab === 'settings' ? 'active' : ''}" id="tab-settings" role="tab" aria-controls="panel-settings" aria-selected="${activeTab === 'settings'}" tabindex="${activeTab === 'settings' ? 0 : -1}" data-action="switch-tab" data-tab="settings">${icon('gear', 16)} 设置</button>
         </div>
@@ -237,7 +261,7 @@ function snapshotMarkup(s: AppSnapshot): string {
     </div>
     <main class="tab-content">
       ${ui.error ? `<div class="error-banner" role="alert"><span>${esc(ui.error)}</span><button data-action="dismiss-error" aria-label="关闭提示">${icon('x', 16)}</button></div>` : ''}
-      ${activeTab === 'devices' ? deviceTabMarkup : activeTab === 'transfers' ? transferTabMarkup : settingsTabMarkup}
+      ${activeTab === 'devices' ? deviceTabMarkup : activeTab === 'clipboard' ? clipboardTabMarkup : activeTab === 'transfers' ? transferTabMarkup : settingsTabMarkup}
       ${footerBlock}
     </main>
   `;
@@ -303,6 +327,8 @@ document.addEventListener('click', async (event) => {
   const s = snapshot;
   if (action === 'dismiss-error') { ui.error = ''; render(); return; }
   if (action === 'switch-tab') { switchTab(target.dataset.tab ?? ''); return; }
+  if (action === 'use-clipboard-entry') { await sendCommand({ kind: 'use_clipboard_entry', id: Number(target.dataset.id) }); return; }
+  if (action === 'clear-clipboard-history') { if (!window.confirm('清空剪贴板列表？\n\n只清空列表，不改动当前系统剪贴板。')) return; await sendCommand({ kind: 'clear_clipboard_history' }); return; }
   if (action === 'show-add') { ui.pairingOpen = true; ui.error = ''; render(); return; }
   if (action === 'close-modal') { const hadPairing = !!s.pairing; ui.pairingOpen = false; if (hadPairing) { await sendCommand({ kind: 'cancel_pairing' }); } else render(); return; }
   if (action === 'begin-pairing') { ui.pairingOpen = true; await sendCommand({ kind: 'begin_pairing' }); return; }
