@@ -95,10 +95,11 @@ fn draw_transfer(icon: &mut RgbaIcon, percent: Option<u8>, template: bool, ink: 
 }
 
 fn draw_idle(icon: &mut RgbaIcon, ink: [u8; 3]) {
-    // Two overlapping sheets: the familiar copy/clipboard symbol.
-    rounded_box(icon, 15.0, 10.0, 34.0, 38.0, 6.0, 3.2, ink);
-    rounded_box(icon, 25.0, 20.0, 43.0, 45.0, 6.0, 3.2, ink);
-    rounded_box(icon, 21.0, 5.0, 37.0, 14.0, 4.0, 3.0, ink);
+    // Two offset sheets in the app icon's rounded-square language. The front
+    // sheet cuts the back out first, so the overlap stays clean at menu-bar size.
+    rounded_box(icon, 13.0, 14.0, 39.0, 49.0, 7.0, 4.8, ink);
+    clear_rounded_box(icon, 25.0, 24.0, 54.0, 59.0, 8.0);
+    rounded_box(icon, 25.0, 24.0, 54.0, 59.0, 8.0, 4.8, ink);
 }
 
 fn draw_paused(icon: &mut RgbaIcon, ink: [u8; 3]) {
@@ -154,6 +155,20 @@ fn rounded_box(
             let a = coverage(d.abs() - thickness / 2.0);
             if a > 0.0 {
                 blend(icon, x, y, ink, (a * 255.0) as u8);
+            }
+        }
+    }
+}
+
+fn clear_rounded_box(icon: &mut RgbaIcon, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32) {
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let d = rounded_box_distance(x as f32 + 0.5, y as f32 + 0.5, x0, y0, x1, y1, radius);
+            let a = coverage(d);
+            if a > 0.0 {
+                let index = ((y * SIZE + x) * 4) as usize;
+                let old = icon.rgba[index + 3] as f32 / 255.0;
+                icon.rgba[index + 3] = ((old * (1.0 - a).max(0.0)) * 255.0).round() as u8;
             }
         }
     }

@@ -33,7 +33,9 @@ pub fn update(app: &AppHandle, snapshot: &AppSnapshot) {
     if let Ok(menu) = build_menu(app, snapshot) {
         let _ = tray.set_menu(Some(menu));
     }
-    let _ = tray.set_icon(Some(icon_image(snapshot)));
+    // `set_icon` drops the template flag on macOS, which makes the black glyph
+    // nearly invisible in a dark menu bar. This API keeps it a live template.
+    let _ = tray.set_icon_templated(Some(icon_image(snapshot)));
     let _ = tray.set_tooltip(Some(tooltip(snapshot)));
     update_visual(app, snapshot);
 }

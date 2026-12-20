@@ -90,6 +90,6 @@ ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收�
 
 - `TransferView.percent()` 只用于活动传输，上限是 99；完成并提交后该视图被移除。0 字节清单进入 Finalizing 时才显示 99。
 - `ProgressSummary` 对所有活动对端 / 方向按字节加权；只要有一个 Preparing，就不显示假百分比。
-- 平台任务用同一个 `ProgressSummary` 和 `TransferView` 渲染托盘：macOS 模板图标 + 环形进度 + `↑ 42%` 文本，Windows 彩色环形图标 + 精度在 tip / 菜单。图标由 `tray_icon.rs` 的 SDF 绘制器在本地生成 64×64 RGBA，不依赖字体或网络。
+- 平台任务用同一个 `ProgressSummary` 和 `TransferView` 渲染托盘：macOS 模板图标 + 环形进度 + `↑ 42%` 文本，Windows 彩色环形图标 + 精度在 tip / 菜单。图标由 `tray_icon.rs` 的 SDF 绘制器在本地生成 64×64 RGBA，不依赖字体或网络。macOS 上每次图标更新必须调用 `TrayIcon::set_icon_templated`（不是 `set_icon`）；后者会丢掉 template 标志，深色菜单栏里黑色图标几乎不可见。空闲图标使用去重叠描边的一对圆角方块，在 18px 菜单栏尺寸下仍保持两个独立图形。
 - 更新来自 actor 的 tick（250 ms），避免每个网络分块都重画菜单。鼠标提示和托盘菜单同时显示精确字节、文件计数；每个活动传输的菜单项以 `cancel:<transfer_id>` 为 id，点击会走与主窗口相同的取消路径。
 - 空闲 / 暂停 / 错误分别有独立托盘状态图标；暂停会取消文件传输。
