@@ -257,7 +257,7 @@ struct Runtime {
     pairing: Option<PairingUi>,
     incoming: Option<Incoming>,
     outgoing: Option<Outgoing>,
-    pending_text: HashSet<(DeviceId, EventId)>,
+    pending_text: HashMap<(DeviceId, EventId), Version>,
     pair_failures: u32,
     inbox_used_bytes: u64,
     last_inbox_scan: Instant,
@@ -412,7 +412,7 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         pairing: None,
         incoming: None,
         outgoing: None,
-        pending_text: HashSet::new(),
+        pending_text: HashMap::new(),
         pair_failures: 0,
         inbox_used_bytes,
         last_inbox_scan: Instant::now(),
@@ -1585,7 +1585,7 @@ impl Runtime {
                 }
                 let event_id = random_event_id();
                 for peer in &peers {
-                    self.pending_text.insert((*peer, event_id));
+                    self.pending_text.insert((*peer, event_id), version);
                     self.send_wire(
                         *peer,
                         WireMessage::Text {
@@ -2447,7 +2447,12 @@ impl Runtime {
         status: AckStatus,
         detail: Option<String>,
     ) {
-        if self.pending_text.remove(&(peer, event_id)) {
+        if let Some(version) = self.pending_text.remove(&(peer, event_id)) {
+            // A newer local copy or remote content has already made this request stale.
+            // Its late acknowledgement must not overwrite the current activity.
+            if self.newest_candidate() != Some(version) {
+                return;
+            }
             let name = self.peer_name(peer);
             if status.is_success() {
                 self.set_activity(format!("文本已同步到 {name}"), None, true);
@@ -2485,14 +2490,37 @@ impl Runtime {
         self.dirty = true;
     }
 
-    fn handle_remote_cancel(&mut self, peer: DeviceId, event_id: EventId, _reason: CancelReason) {
+    fn handle_remote_cancel(&mut self, peer: DeviceId, event_id: EventId, reason: CancelReason) {
+        let superseded = reason == CancelReason::Superseded;
         if self
             .incoming
             .as_ref()
             .is_some_and(|i| i.peer == peer && i.event_id == event_id)
         {
-            self.drop_incoming(None, Some((AckStatus::Cancelled, None)));
-            self.set_activity("文件传输已取消", None, false);
+            self.drop_incoming(
+                None,
+                Some((
+                    if superseded {
+                        AckStatus::Superseded
+                    } else {
+                        AckStatus::Cancelled
+                    },
+                    if superseded {
+                        Some("发送方复制了更新的内容，未完成的文件已丢弃。".into())
+                    } else {
+                        None
+                    },
+                )),
+            );
+            self.set_activity(
+                if superseded {
+                    "文件传输已被更新的内容取代"
+                } else {
+                    "文件传输已取消"
+                },
+                None,
+                false,
+            );
             return;
         }
         if self
@@ -2500,8 +2528,16 @@ impl Runtime {
             .as_ref()
             .is_some_and(|o| o.event_id == event_id && o.peers.contains_key(&peer))
         {
-            self.cancel_outgoing_for_peer(peer, false, _reason);
-            self.set_activity("对方取消了文件传输", None, false);
+            self.cancel_outgoing_for_peer(peer, false, reason);
+            if superseded {
+                self.set_activity(
+                    "文件发送未完成",
+                    Some("对方的剪贴板已有更新的内容，未完成的文件已丢弃。".into()),
+                    false,
+                );
+            } else {
+                self.set_activity("对方取消了文件传输", None, false);
+            }
         }
     }
 

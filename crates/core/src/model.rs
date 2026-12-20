@@ -166,7 +166,7 @@ impl AckStatus {
         match self {
             Self::Applied => "已同步",
             Self::AlreadyCurrent => "已是最新",
-            Self::Superseded => "已被更新的内容取代",
+            Self::Superseded => "对方的剪贴板已有更新的内容",
             Self::Paused => "对方已暂停或禁用此设备",
             Self::Rejected => "被对方拒绝",
             Self::Cancelled => "已取消",
