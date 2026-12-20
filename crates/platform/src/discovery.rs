@@ -1,6 +1,5 @@
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::{
-    collections::HashSet,
     net::{IpAddr, SocketAddr},
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -104,20 +103,16 @@ impl Drop for Discovery {
 
 /// Non-loopback interface addresses used for the manually entered IP:port fallback.
 pub fn local_endpoints(port: u16) -> Vec<String> {
-    let mut out = HashSet::new();
-    if let Ok(interfaces) = if_addrs::get_if_addrs() {
-        for interface in interfaces {
-            if interface.is_loopback() {
-                continue;
-            }
-            let ip = interface.ip();
-            if matches!(ip, IpAddr::V4(v4) if v4.is_link_local()) {
-                continue;
-            }
-            out.insert(SocketAddr::new(ip, port).to_string());
-        }
-    }
-    let mut list: Vec<String> = out.into_iter().collect();
+    // Reuse the network check's interface filter: don't advertise VPN, VM or bridge
+    // addresses as the address a user should type on the other device.
+    let mut list: Vec<String> = crate::network::lan_interfaces()
+        .into_iter()
+        .filter_map(|interface| {
+            let ip = interface.address.parse::<IpAddr>().ok()?;
+            Some(SocketAddr::new(ip, port).to_string())
+        })
+        .collect();
     list.sort();
+    list.dedup();
     list
 }

@@ -30,7 +30,7 @@ pub fn inspect() -> NetworkReport {
     }
 }
 
-fn lan_interfaces() -> Vec<LanInterface> {
+pub fn lan_interfaces() -> Vec<LanInterface> {
     let mut interfaces: Vec<LanInterface> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()

@@ -17,7 +17,7 @@ interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean;
 type UiCommand = { kind: string; [key: string]: unknown };
 
 let snapshot: AppSnapshot | null = null;
-const ui = { pairingOpen: false, address: '', code: '', error: '', quotaValue: '', inboxDir: '' };
+const ui = { pairingOpen: false, address: '', code: '', error: '', quotaValue: '', inboxDir: '', networkDetailsOpen: false };
 
 function esc(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
@@ -110,14 +110,30 @@ function snapshotMarkup(s: AppSnapshot): string {
 
   const network = s.networkCheck;
   const networkIcon = network.status === 'checking' ? 'clock' : network.status === 'ready' ? 'check' : 'gear';
+  const networkItems = network.items.length > 0
+    ? `<div class="network-items">${network.items.map((item) => `<div class="network-item network-item-${item.status}"><span class="network-dot" aria-hidden="true"></span><div><span class="network-label">${esc(item.label)}</span><p>${esc(item.detail)}</p></div></div>`).join('')}</div>`
+    : `<p class="network-checking">正在检查局域网接口、监听端口、自动发现和系统权限…</p>`;
+  const networkChips = network.items.length > 0
+    ? `<div class="network-chips">${network.items.map((item) => `<span class="network-chip network-chip-${item.status}" title="${esc(item.detail)}"><i aria-hidden="true"></i>${esc(item.label)}</span>`).join('')}</div>`
+    : '';
+  const canToggleDetails = network.items.length > 0 && network.status !== 'attention';
+  const showNetworkDetails = network.status === 'attention' || ui.networkDetailsOpen;
   const networkMarkup = `<section class="network-card network-${network.status}" aria-label="网络环境自检">
     <div class="network-head">
       <div class="network-title"><span class="network-icon">${network.status === 'checking' ? '<span class="spinner"></span>' : icon(networkIcon, 18)}</span><div><div class="eyebrow">启动自检</div><strong>${esc(network.summary)}</strong></div></div>
-      <div class="network-actions"><button class="btn btn-small btn-soft" data-action="recheck-network">重新检查</button>${network.canOpenSettings ? '<button class="btn btn-small btn-quiet" data-action="open-network-settings">打开网络设置</button>' : ''}</div>
+      <div class="network-actions">${canToggleDetails ? `<button class="btn btn-small btn-soft" data-action="toggle-network-details">${ui.networkDetailsOpen ? '收起详情' : '查看详情'}</button>` : ''}<button class="btn btn-small btn-soft" data-action="recheck-network">重新检查</button>${network.canOpenSettings ? '<button class="btn btn-small btn-quiet" data-action="open-network-settings">打开网络设置</button>' : ''}</div>
     </div>
-    ${network.items.length > 0 ? `<div class="network-items">${network.items.map((item) => `<div class="network-item network-item-${item.status}"><span class="network-dot" aria-hidden="true"></span><div><span class="network-label">${esc(item.label)}</span><p>${esc(item.detail)}</p></div></div>`).join('')}</div>` : `<p class="network-checking">正在检查局域网接口、监听端口、自动发现和系统权限…</p>`}
-    <div class="network-note">启动时已自动发起所需的本地网络 / 防火墙授权。若曾拒绝，系统不会自动替你重新允许，请点“打开网络设置”手动开启。</div>
+    ${network.items.length === 0 ? networkItems : showNetworkDetails ? networkItems : networkChips}
+    <div class="network-note">${showNetworkDetails || network.status === 'checking' ? '启动时已自动发起所需的本地网络 / 防火墙授权。若曾拒绝，系统不会自动替你重新允许，请点“打开网络设置”手动开启。' : '启动时已自动触发系统授权提示；曾拒绝的权限需从系统设置重新开启。'}</div>
   </section>`;
+
+  const inboxPercent = s.inboxQuotaBytes > 0 ? Math.min(100, Math.round((s.inboxUsedBytes / s.inboxQuotaBytes) * 100)) : 0;
+  const retentionChoices = [1, 3, 7, 14, 30, 0]
+    .concat([s.retentionDays])
+    .filter((value, index, all) => all.indexOf(value) === index)
+    .sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b))
+    .map((days) => `<option value="${days}" ${days === s.retentionDays ? 'selected' : ''}>${days === 0 ? '仅按配额' : `保留 ${days} 天`}</option>`)
+    .join('');
 
   return `
     <header class="topbar">
@@ -159,13 +175,25 @@ function snapshotMarkup(s: AppSnapshot): string {
       </div>
 
       <section class="card settings-card">
-        <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与启动</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
-        <div class="settings-grid">
-          <div class="setting"><div><strong>接收文件</strong><p>已用 ${formatBytes(s.inboxUsedBytes)}，配额 ${formatBytes(s.inboxQuotaBytes)}。${s.retentionDays === 0 ? '按天自动清理已关闭' : `已接收批次默认保留 ${s.retentionDays} 天`}；到期或空间吃紧时，自动删除最旧且未被当前剪贴板引用的批次。正在引用的文件受保护，手动删除或更换收件箱后旧引用会失效。</p><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small btn-soft" data-action="choose-inbox">选择…</button><button class="btn btn-small" data-action="set-inbox">应用</button></div></div></div>
-          <div class="quota-control"><label for="quota-gb">配额 (GiB)</label><div class="inline-control"><input id="quota-gb" data-field="quotaValue" type="number" min="0.25" max="10240" step="1" value="${ui.quotaValue || Math.round(s.inboxQuotaBytes / 1024 ** 3)}" /><button class="btn btn-small" data-action="set-quota">应用</button></div></div>
-          <div class="setting horizontal retention-setting"><div><strong>自动清理</strong><p>超过保留期即删除；用量达到配额 90% 时清理到约 80%，配额本身是接收新文件的硬上限。当前剪贴板引用的批次及正在发送的源文件不会删除。</p></div><select id="retention-days" aria-label="已接收文件保留天数">${[1, 3, 7, 14, 30, 0].concat([s.retentionDays]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b)).map((days) => `<option value="${days}" ${days === s.retentionDays ? 'selected' : ''}>${days === 0 ? '仅按配额' : `保留 ${days} 天`}</option>`).join('')}</select></div>
-          <div class="setting horizontal"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
-          <div class="setting horizontal"><div><strong>局域网发现</strong><p>${s.mdnsAvailable ? 'mDNS 已启用；即使发现不可用，也可以输入对方的 IP:端口。' : 'mDNS 不可用。请在添加设备时手动输入对方的 IP:端口。'}</p></div><span class="mini-pill ${s.mdnsAvailable ? 'ok' : 'warn'}">${s.mdnsAvailable ? '可用' : '不可用'}</span></div>
+        <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与本机</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
+        <div class="settings-layout">
+          <div class="settings-panel inbox-panel">
+            <div class="panel-heading"><div><h3>接收文件</h3><p class="panel-sub">其他设备发来的文件会保存在这里</p></div><span class="usage-figure"><strong>${formatBytes(s.inboxUsedBytes)}</strong> / ${formatBytes(s.inboxQuotaBytes)}</span></div>
+            <div class="usage-track" role="img" aria-label="收件箱已用 ${inboxPercent}%"><div class="usage-fill ${inboxPercent >= 85 ? 'is-high' : ''}" style="width:${inboxPercent}%"></div></div>
+            <div class="field-block"><label for="inbox-path">保存位置</label><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small btn-soft" data-action="choose-inbox">选择…</button><button class="btn btn-small" data-action="set-inbox">应用</button></div></div>
+            <div class="settings-fields">
+              <div class="field"><label for="quota-gb">收件箱配额 (GiB)</label><div class="inline-control"><input id="quota-gb" data-field="quotaValue" type="number" min="0.25" max="10240" step="1" value="${ui.quotaValue || Math.round(s.inboxQuotaBytes / 1024 ** 3)}" /><button class="btn btn-small" data-action="set-quota">应用</button></div></div>
+              <div class="field"><label for="retention-days">旧文件保留</label><select id="retention-days" aria-label="已接收文件保留天数">${retentionChoices}</select></div>
+            </div>
+            <p class="settings-help">${s.retentionDays === 0 ? '已关闭按天清理，但仍按配额清理。' : `接收批次默认保留 ${s.retentionDays} 天。`}到期，或用掉配额 90% 时，自动删除最旧且未被当前剪贴板引用的批次直到约 80%；正在发送的源文件不会删除。手动删除或更换保存位置后，旧剪贴板引用会失效。</p>
+          </div>
+          <div class="settings-panel general-panel">
+            <h3>启动与恢复</h3>
+            <div class="setting-row"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
+            <div class="settings-divider"></div>
+            <p class="settings-help small">关闭窗口只会隐藏到托盘。点击 macOS Dock 图标、托盘菜单中的“打开 LanClip”，或重新启动应用，都可以恢复窗口。</p>
+            <div class="about-row"><span>LanClip 0.1.0</span><span>局域网直连 · 无云同步</span></div>
+          </div>
         </div>
       </section>
       <footer class="footnote">${icon('shield', 15)} 传输使用双方配对的密钥加密。暂停会立即取消正在进行的文件传输。</footer>
@@ -193,7 +221,7 @@ function modalMarkup(s: AppSnapshot): string {
       inner = `<div class="modal-icon danger">${icon('x', 26)}</div><h2>配对未完成</h2><p class="modal-lead">${esc(pairing.message ?? '发生未知错误')}</p><div class="modal-actions"><button class="btn btn-primary" data-action="close-modal">关闭</button></div>`;
     }
   } else {
-    inner = `<div class="modal-head"><div><div class="eyebrow">建立信任</div><h2>添加设备</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon('x', 20)}</button></div><p class="modal-lead">选择一种方式输入一次性配对码。配对后，两台设备会记住彼此的加密身份。</p><button class="btn btn-primary btn-block" data-action="begin-pairing">${icon('shield', 17)} 在这台设备上显示配对码</button><div class="or-line"><span>或者输入对方设备显示的配对码</span></div><div class="form-grid"><div class="field"><label for="pair-address">对方地址</label><input id="pair-address" data-field="address" value="${esc(ui.address)}" placeholder="例如 192.168.1.23:45873" autocomplete="off" spellcheck="false" /></div><div class="field code-field"><label for="pair-code">配对码</label><input id="pair-code" data-field="code" value="${esc(ui.code)}" placeholder="ABCD-EFGH" maxlength="12" autocomplete="off" spellcheck="false" /></div></div><button class="btn btn-block" data-action="submit-pair">${icon('check', 16)} 连接并配对</button><div class="nearby-section"><div class="nearby-title"><span>附近的 LanClip 设备</span><span class="mini-pill">${s.nearby.length}</span></div>${nearbyMarkup(s)}</div><details class="help-details"><summary>连接不上？</summary><p>先确认两台设备在同一局域网。Windows 首次启动时请允许 LanClip 通过专用网络防火墙；macOS 首次使用时请允许访问本地网络。mDNS 被阻止时，在上方手动输入对方“本机地址”中显示的 IP:端口。配对码两分钟内有效，五次错误后会失效。</p></details>`;
+    inner = `<div class="modal-head"><div><div class="eyebrow">建立信任</div><h2>添加设备</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon('x', 20)}</button></div><p class="modal-lead">选择一种方式输入一次性配对码。配对后，两台设备会记住彼此的加密身份。</p><button class="btn btn-soft btn-block" data-action="begin-pairing">${icon('shield', 17)} 在这台设备上显示配对码</button><div class="or-line"><span>或者输入对方设备显示的配对码</span></div><div class="form-grid"><div class="field"><label for="pair-address">对方地址</label><input id="pair-address" data-field="address" value="${esc(ui.address)}" placeholder="例如 192.168.1.23:45873" autocomplete="off" spellcheck="false" /></div><div class="field code-field"><label for="pair-code">配对码</label><input id="pair-code" data-field="code" value="${esc(ui.code)}" placeholder="ABCD-EFGH" maxlength="12" autocomplete="off" spellcheck="false" /></div></div><button class="btn btn-primary btn-block" data-action="submit-pair">${icon('check', 16)} 连接并配对</button><div class="nearby-section"><div class="nearby-title"><span>附近的 LanClip 设备</span><span class="mini-pill">${s.nearby.length}</span></div>${nearbyMarkup(s)}</div><details class="help-details"><summary>连接不上？</summary><p>先确认两台设备在同一局域网。Windows 首次启动时请允许 LanClip 通过专用网络防火墙；macOS 首次使用时请允许访问本地网络。mDNS 被阻止时，在上方手动输入对方“本机地址”中显示的 IP:端口。配对码两分钟内有效，五次错误后会失效。</p></details>`;
   }
   return `<div class="modal-backdrop"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pair-title">${inner}</div></div>`;
 }
@@ -241,6 +269,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'cancel-transfer') { await sendCommand({ kind: 'cancel_transfer', id: target.dataset.transfer ?? '' }); return; }
   if (action === 'open-inbox') { await sendCommand({ kind: 'open_inbox' }); return; }
   if (action === 'toggle-autostart') { await sendCommand({ kind: 'set_autostart', enabled: !s.autostart }); return; }
+  if (action === 'toggle-network-details') { ui.networkDetailsOpen = !ui.networkDetailsOpen; render(); return; }
   if (action === 'recheck-network') { await sendCommand({ kind: 'recheck_network' }); return; }
   if (action === 'open-network-settings') { await sendCommand({ kind: 'open_network_settings' }); return; }
   if (action === 'choose-inbox') {
