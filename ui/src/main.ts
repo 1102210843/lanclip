@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
 import './style.css';
 
 type PairingStage = 'offering' | 'waiting' | 'approval' | 'failed';
@@ -145,7 +146,7 @@ function snapshotMarkup(s: AppSnapshot): string {
       <section class="card settings-card">
         <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与启动</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
         <div class="settings-grid">
-          <div class="setting"><div><strong>接收文件</strong><p>已用 ${formatBytes(s.inboxUsedBytes)}，配额 ${formatBytes(s.inboxQuotaBytes)}。${s.retentionDays === 0 ? '按天自动清理已关闭' : `已接收批次默认保留 ${s.retentionDays} 天`}；到期或空间吃紧时，自动删除最旧且未被当前剪贴板引用的批次。正在引用的文件受保护，手动删除或更换收件箱后旧引用会失效。</p><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small" data-action="set-inbox">应用</button></div></div></div>
+          <div class="setting"><div><strong>接收文件</strong><p>已用 ${formatBytes(s.inboxUsedBytes)}，配额 ${formatBytes(s.inboxQuotaBytes)}。${s.retentionDays === 0 ? '按天自动清理已关闭' : `已接收批次默认保留 ${s.retentionDays} 天`}；到期或空间吃紧时，自动删除最旧且未被当前剪贴板引用的批次。正在引用的文件受保护，手动删除或更换收件箱后旧引用会失效。</p><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small btn-soft" data-action="choose-inbox">选择…</button><button class="btn btn-small" data-action="set-inbox">应用</button></div></div></div>
           <div class="quota-control"><label for="quota-gb">配额 (GiB)</label><div class="inline-control"><input id="quota-gb" data-field="quotaValue" type="number" min="0.25" max="10240" step="1" value="${ui.quotaValue || Math.round(s.inboxQuotaBytes / 1024 ** 3)}" /><button class="btn btn-small" data-action="set-quota">应用</button></div></div>
           <div class="setting horizontal retention-setting"><div><strong>自动清理</strong><p>超过保留期即删除；用量达到配额 90% 时清理到约 80%，配额本身是接收新文件的硬上限。当前剪贴板引用的批次及正在发送的源文件不会删除。</p></div><select id="retention-days" aria-label="已接收文件保留天数">${[1, 3, 7, 14, 30, 0].concat([s.retentionDays]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b)).map((days) => `<option value="${days}" ${days === s.retentionDays ? 'selected' : ''}>${days === 0 ? '仅按配额' : `保留 ${days} 天`}</option>`).join('')}</select></div>
           <div class="setting horizontal"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
@@ -225,6 +226,19 @@ document.addEventListener('click', async (event) => {
   if (action === 'cancel-transfer') { await sendCommand({ kind: 'cancel_transfer', id: target.dataset.transfer ?? '' }); return; }
   if (action === 'open-inbox') { await sendCommand({ kind: 'open_inbox' }); return; }
   if (action === 'toggle-autostart') { await sendCommand({ kind: 'set_autostart', enabled: !s.autostart }); return; }
+  if (action === 'choose-inbox') {
+    try {
+      const selected = await open({ directory: true, multiple: false, title: '选择接收文件的保存位置', defaultPath: s.inboxDir });
+      if (typeof selected === 'string') {
+        ui.inboxDir = '';
+        await sendCommand({ kind: 'set_inbox_dir', dir: selected });
+      }
+    } catch (error) {
+      ui.error = `无法打开文件夹选择器：${String(error)}`;
+      render();
+    }
+    return;
+  }
   if (action === 'set-inbox') {
     const raw = (ui.inboxDir || (document.getElementById('inbox-path') as HTMLInputElement | null)?.value || '').trim();
     if (!raw) { ui.error = '请输入收件箱的绝对路径'; render(); return; }

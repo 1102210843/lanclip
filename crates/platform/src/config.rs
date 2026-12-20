@@ -266,11 +266,56 @@ mod tests {
         assert_eq!(inbox_bytes(&dir), 0);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn custom_inbox_must_be_empty_or_already_managed() {
+        let dir = std::env::temp_dir().join(format!("lanclip-inbox-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("keep.txt"), b"user file").unwrap();
+        assert!(prepare_custom_inbox(&dir).is_err());
+        assert_eq!(fs::read(dir.join("keep.txt")).unwrap(), b"user file");
+        fs::remove_file(dir.join("keep.txt")).unwrap();
+        prepare_custom_inbox(&dir).unwrap();
+        assert!(inbox_index_path(&dir).is_file());
+        fs::create_dir_all(dir.join(".incoming/partial")).unwrap();
+        fs::write(dir.join(".incoming/partial/file"), b"partial").unwrap();
+        prepare_custom_inbox(&dir).unwrap();
+        assert!(!dir.join(".incoming").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// Removes partial receive directories left by an earlier crash. Only safe at startup, when the
 /// single-instance desktop process cannot have an active incoming transfer.
 #[allow(clippy::items_after_test_module)]
+pub fn prepare_custom_inbox(inbox: &Path) -> Result<(), String> {
+    if inbox.as_os_str().is_empty() {
+        return Err("收件箱路径无效".into());
+    }
+    if inbox.exists() {
+        if !inbox.is_dir() {
+            return Err("收件箱路径不是文件夹".into());
+        }
+        if !inbox_index_path(inbox).is_file() {
+            let has_entries = fs::read_dir(inbox)
+                .map_err(|e| format!("无法读取所选文件夹：{e}"))?
+                .next()
+                .is_some();
+            if has_entries {
+                return Err("请选择空文件夹，或之前已经用作 LanClip 收件箱的文件夹；不能直接选择包含其他文件的目录".into());
+            }
+        }
+    } else {
+        fs::create_dir_all(inbox).map_err(|e| format!("无法创建收件箱：{e}"))?;
+    }
+    cleanup_incoming_temps(inbox)?;
+    if !inbox_index_path(inbox).is_file() {
+        save_inbox_index(inbox, &InboxIndex::default())?;
+    }
+    Ok(())
+}
+
 pub fn cleanup_incoming_temps(inbox: &Path) -> Result<(), String> {
     let incoming = inbox.join(".incoming");
     match fs::remove_dir_all(&incoming) {

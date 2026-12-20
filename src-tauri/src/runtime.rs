@@ -354,6 +354,7 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
     };
     let inbox_used_bytes = config::inbox_bytes(&config.inbox_path());
     let inbox_index = config::load_inbox_index(&config.inbox_path());
+    let _ = config::save_inbox_index(&config.inbox_path(), &inbox_index);
     let last_cleanup_at = Instant::now()
         .checked_sub(Duration::from_secs(60))
         .unwrap_or_else(Instant::now);
@@ -1640,8 +1641,7 @@ impl Runtime {
                 if path == self.config.inbox_path() {
                     return Ok(());
                 }
-                config::ensure_inbox(&path)?;
-                let _ = config::cleanup_incoming_temps(&path);
+                config::prepare_custom_inbox(&path)?;
                 self.config.inbox_dir = path.to_string_lossy().into_owned();
                 self.inbox_used_bytes = config::inbox_bytes(&path);
                 self.inbox_index = config::load_inbox_index(&path);
