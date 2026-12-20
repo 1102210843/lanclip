@@ -40,7 +40,7 @@ ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收�
 - 握手后双方通过加密通道交换 `Hello {protocol_version, device_id, name}`；版本、DeviceId、名称长度不合法就关闭。名称可在会话中确认，对端记录会更新。
 - 应用帧使用长度前缀的 postcard 编码。序列化消息超过 16 KiB 时，`Fragmenter` 拆为带 message id / index / total 的 16 KiB 分片，`Reassembler` 在 4 MiB 上限内按序重组。Noise 密文长度上限 65,535，外框另有最大长度。
 - 自动重连只由 DeviceId 较小的一端发起；两端都监听。连接失败后按指数退避（1、2、4… 最多 30 秒）并加抖动重试。已知地址和附近的 mDNS 地址都作为候选，最多 16 个；连接尝试 / 握手有超时。新连接替换同一对端的旧连接。
-- `CloseRequested` 只隐藏窗口；退出托盘才结束进程。单实例插件阻止重复启动。登录启动带 `--hidden`。
+- `CloseRequested` 只隐藏窗口；退出托盘才结束进程。macOS 的 `RunEvent::Reopen`（点击 Dock 图标且没有可见窗口）会调用 `tray::show_main` 显示并聚焦主窗口；单实例插件在重复启动时也执行相同恢复，阻止第二份进程。登录启动带 `--hidden`。Windows 恢复入口为托盘菜单和重新启动应用。
 
 ## 同步顺序
 

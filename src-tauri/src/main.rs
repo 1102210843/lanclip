@@ -11,7 +11,7 @@ use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app);
         }))
@@ -43,6 +43,17 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("failed to run LanClip");
+        .build(tauri::generate_context!())
+        .expect("failed to build LanClip");
+
+    app.run(|app_handle, event| {
+        // On macOS, clicking the Dock icon after the last window was hidden sends Reopen.
+        // Without handling it the app stays alive but no window is shown.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            tray::show_main(app_handle);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
 }
