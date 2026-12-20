@@ -10,6 +10,7 @@ use lanclip_platform::{
     config::{self, AppConfig},
     discovery::{self, DiscoveredService, Discovery, DiscoveryEvent},
     net::{self, Prelude},
+    network::{self, NetworkReport},
     pairing::{self, PairOutcome},
     secrets::SecretStore,
     session::{self, EstablishedSession},
@@ -121,6 +122,7 @@ pub(crate) enum RuntimeEvent {
         event_id: EventId,
         result: Result<(), String>,
     },
+    NetworkChecked(NetworkReport),
     Ui {
         command: UiCommand,
         reply: oneshot::Sender<Result<(), String>>,
@@ -253,6 +255,10 @@ struct Runtime {
     last_inbox_scan: Instant,
     inbox_index: InboxIndex,
     last_cleanup_at: Instant,
+    network_report: Option<NetworkReport>,
+    network_check_inflight: bool,
+    last_network_check_at: Instant,
+    network_checked_at_ms: Option<u64>,
     last_published: Option<String>,
     dirty: bool,
 }
@@ -311,6 +317,7 @@ fn initial_snapshot(
         progress: ProgressSummary::default(),
         pairing: None,
         activity: None,
+        network_check: NetworkCheckView::checking(),
         fatal_error: None,
     }
 }
@@ -358,6 +365,9 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
     let last_cleanup_at = Instant::now()
         .checked_sub(Duration::from_secs(60))
         .unwrap_or_else(Instant::now);
+    let last_network_check_at = Instant::now()
+        .checked_sub(Duration::from_secs(30))
+        .unwrap_or_else(Instant::now);
     let mut runtime = Runtime {
         app,
         handle: handle.clone(),
@@ -395,6 +405,10 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         last_inbox_scan: Instant::now(),
         inbox_index,
         last_cleanup_at,
+        network_report: None,
+        network_check_inflight: false,
+        last_network_check_at,
+        network_checked_at_ms: None,
         last_published: None,
         dirty: true,
     };
@@ -497,6 +511,105 @@ impl Runtime {
             }),
         }
     }
+    fn network_view(&self) -> NetworkCheckView {
+        let Some(report) = &self.network_report else {
+            return NetworkCheckView::checking();
+        };
+        let mut items = Vec::new();
+        if report.lan_interfaces.is_empty() {
+            items.push(NetworkCheckItem {
+                id: "lan".into(), label: "局域网连接".into(), status: "error".into(),
+                detail: "未检测到可用的 IPv4 局域网接口。请连接 Wi-Fi 或网线，确认不是仅连接了 VPN / 虚拟网卡，然后重新检查。".into(),
+            });
+        } else {
+            let list: Vec<String> = report
+                .lan_interfaces
+                .iter()
+                .map(|i| format!("{} ({})", i.address, i.name))
+                .collect();
+            items.push(NetworkCheckItem {
+                id: "lan".into(),
+                label: "局域网连接".into(),
+                status: "ok".into(),
+                detail: format!("检测到本机局域网地址：{}", list.join("、")),
+            });
+        }
+        if self.port == DEFAULT_PORT {
+            items.push(NetworkCheckItem {
+                id: "listener".into(),
+                label: "TCP 监听".into(),
+                status: "ok".into(),
+                detail: format!("端口 {} 已监听（IPv4 可用时也监听 IPv6）。", self.port),
+            });
+        } else {
+            items.push(NetworkCheckItem {
+                id: "listener".into(),
+                label: "TCP 监听".into(),
+                status: "info".into(),
+                detail: format!(
+                    "默认端口 {} 被占用，已改用端口 {}；配对页会显示这个地址。",
+                    DEFAULT_PORT, self.port
+                ),
+            });
+        }
+        if self.mdns_available {
+            items.push(NetworkCheckItem {
+                id: "mdns".into(),
+                label: "自动发现".into(),
+                status: "ok".into(),
+                detail: "mDNS 服务已启动；会在“添加设备”的附近设备中显示同一局域网内的 LanClip。"
+                    .into(),
+            });
+        } else {
+            items.push(NetworkCheckItem {
+                id: "mdns".into(),
+                label: "自动发现".into(),
+                status: "error".into(),
+                detail: self
+                    .mdns_error
+                    .clone()
+                    .unwrap_or_else(|| "mDNS 未能启动；请用手动输入 IP:端口 的方式配对。".into()),
+            });
+        }
+        if let Some(firewall) = &report.firewall {
+            items.push(NetworkCheckItem {
+                id: "permission".into(),
+                label: "Windows 防火墙".into(),
+                status: firewall.status.clone(),
+                detail: firewall.summary.clone(),
+            });
+        } else if cfg!(target_os = "macos") {
+            items.push(NetworkCheckItem {
+                id: "permission".into(), label: "本地网络权限".into(), status: "info".into(),
+                detail: "应用启动时会自动触发本地网络授权提示。如果曾经拒绝，请打开系统设置 → 隐私与安全性 → 本地网络，允许 LanClip 访问。".into(),
+            });
+        } else {
+            items.push(NetworkCheckItem {
+                id: "permission".into(), label: "系统权限".into(), status: "info".into(),
+                detail: "应用启动时会请求系统网络访问；如果防火墙提示曾被拒绝，请在系统防火墙设置中允许 LanClip。".into(),
+            });
+        }
+        let has_error = items.iter().any(|item| item.status == "error");
+        let has_warning = items.iter().any(|item| item.status == "warn");
+        NetworkCheckView {
+            status: if has_error || has_warning {
+                "attention".into()
+            } else {
+                "ready".into()
+            },
+            summary: if has_error {
+                "网络环境需要处理".into()
+            } else if has_warning {
+                "网络环境可能受限".into()
+            } else {
+                "网络环境就绪".into()
+            },
+            items,
+            checked_at_ms: self.network_checked_at_ms,
+            can_open_settings: true,
+        }
+    }
+
     fn snapshot(&self) -> AppSnapshot {
         let mut peers: Vec<PeerView> = self
             .peers
@@ -552,6 +665,7 @@ impl Runtime {
             transfers,
             pairing: self.pair_view(),
             activity: self.activity.clone(),
+            network_check: self.network_view(),
             fatal_error: None,
         }
     }
@@ -678,6 +792,17 @@ impl Runtime {
         if self.last_cleanup_at.elapsed() >= Duration::from_secs(60) {
             self.last_cleanup_at = Instant::now();
             self.cleanup_inbox(0, false).await;
+        }
+        if !self.network_check_inflight
+            && self.last_network_check_at.elapsed() >= Duration::from_secs(30)
+        {
+            self.last_network_check_at = Instant::now();
+            self.network_check_inflight = true;
+            let events = self.events.clone();
+            tokio::task::spawn_blocking(move || {
+                let report = network::inspect();
+                let _ = events.send(RuntimeEvent::NetworkChecked(report));
+            });
         }
         self.try_dials();
         self.publish(false);
@@ -809,6 +934,13 @@ impl Runtime {
                 event_id,
                 result,
             } => self.handle_outgoing_task_finished(peer, event_id, result),
+            RuntimeEvent::NetworkChecked(report) => {
+                self.network_report = Some(report);
+                self.network_check_inflight = false;
+                self.network_checked_at_ms = Some(now_ms());
+                self.last_network_check_at = Instant::now();
+                self.dirty = true;
+            }
             RuntimeEvent::Ui { command, reply } => {
                 let result = self.handle_ui(command).await;
                 let _ = reply.send(result);
@@ -1674,6 +1806,18 @@ impl Runtime {
                 self.dirty = true;
                 Ok(())
             }
+            UiCommand::RecheckNetwork => {
+                if !self.network_check_inflight {
+                    self.network_report = None;
+                    self.network_check_inflight = false;
+                    self.last_network_check_at = Instant::now()
+                        .checked_sub(Duration::from_secs(30))
+                        .unwrap_or_else(Instant::now);
+                    self.dirty = true;
+                }
+                Ok(())
+            }
+            UiCommand::OpenNetworkSettings => network::open_network_settings(),
             UiCommand::OpenInbox => {
                 config::ensure_inbox(&self.config.inbox_path())?;
                 open::that(self.config.inbox_path()).map_err(|e| format!("无法打开收件箱：{e}"))?;

@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod config;
 pub mod discovery;
 pub mod net;
+pub mod network;
 pub mod pairing;
 pub mod secrets;
 pub mod session;

@@ -24,6 +24,11 @@ macOS 检查 `org.nspasteboard.ConcealedType`、`org.nspasteboard.TransientType`
 - 应用使用系统剪贴板、本地文件和系统钥匙串。系统钥匙串不可用时拒绝启用同步，不会退回到明文密钥文件。
 - 首版没有第三方安全审计。Noise 使用 snow，SPAKE2 使用 spake2 crate，AEAD 使用 RustCrypto；请以依赖版本的安全公告为准。
 
+## 启动自检
+
+- 网络自检只读取本机接口、TCP 端口和 mDNS 服务状态；Windows 额外运行一段无管理员权限的 PowerShell 查询防火墙和网络配置文件，不修改规则、不自动提权。
+- 系统授权提示由绑定监听端口和启动 mDNS 自然触发，应用不会绕过被拒绝的权限；用户需通过“打开网络设置”手动重新允许。
+
 ## 本地数据
 
 - 配置位置：macOS `~/Library/Application Support/io.lanclip.desktop/config.json`，Windows `%APPDATA%\io.lanclip.desktop\config.json`。只含设备名称、对端公钥 / 地址 / 启用状态和收件箱设置，不含剪贴板正文和历史。

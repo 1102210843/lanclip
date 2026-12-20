@@ -9,9 +9,11 @@ interface PeerView { id: string; name: string; fingerprint: string; addresses: s
 interface NearbyView { fullname: string; name: string; endpoints: string[]; compatible: boolean }
 interface PairingView { stage: PairingStage; code: string | null; addresses: string[]; expiresInSecs: number; request: { name: string; fingerprint: string; address: string } | null; message: string | null }
 interface ActivityView { summary: string; detail: string | null; success: boolean; atMs: number }
+interface NetworkCheckItem { id: string; label: string; status: 'ok' | 'info' | 'warn' | 'error'; detail: string }
+interface NetworkCheckView { status: 'checking' | 'ready' | 'attention'; summary: string; items: NetworkCheckItem[]; checkedAtMs: number | null; canOpenSettings: boolean }
 interface TransferView { id: string; peerId: string; peerName: string; direction: 'send' | 'receive'; phase: 'preparing' | 'transferring' | 'finalizing'; bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number }
 interface ProgressSummary { percent: number | null; bytesDone: number; bytesTotal: number; activeCount: number; preparing: boolean }
-interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; fatalError: string | null }
+interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; networkCheck: NetworkCheckView; fatalError: string | null }
 type UiCommand = { kind: string; [key: string]: unknown };
 
 let snapshot: AppSnapshot | null = null;
@@ -106,6 +108,17 @@ function snapshotMarkup(s: AppSnapshot): string {
     ? `<div class="activity ${activity.success ? 'ok' : 'fail'}"><span class="activity-icon">${icon(activity.success ? 'check' : 'x', 15)}</span><div><strong>${esc(activity.summary)}</strong>${activity.detail ? `<p>${esc(activity.detail)}</p>` : ''}</div><time>${new Date(activity.atMs).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>`
     : '';
 
+  const network = s.networkCheck;
+  const networkIcon = network.status === 'checking' ? 'clock' : network.status === 'ready' ? 'check' : 'gear';
+  const networkMarkup = `<section class="network-card network-${network.status}" aria-label="网络环境自检">
+    <div class="network-head">
+      <div class="network-title"><span class="network-icon">${network.status === 'checking' ? '<span class="spinner"></span>' : icon(networkIcon, 18)}</span><div><div class="eyebrow">启动自检</div><strong>${esc(network.summary)}</strong></div></div>
+      <div class="network-actions"><button class="btn btn-small btn-soft" data-action="recheck-network">重新检查</button>${network.canOpenSettings ? '<button class="btn btn-small btn-quiet" data-action="open-network-settings">打开网络设置</button>' : ''}</div>
+    </div>
+    ${network.items.length > 0 ? `<div class="network-items">${network.items.map((item) => `<div class="network-item network-item-${item.status}"><span class="network-dot" aria-hidden="true"></span><div><span class="network-label">${esc(item.label)}</span><p>${esc(item.detail)}</p></div></div>`).join('')}</div>` : `<p class="network-checking">正在检查局域网接口、监听端口、自动发现和系统权限…</p>`}
+    <div class="network-note">启动时已自动发起所需的本地网络 / 防火墙授权。若曾拒绝，系统不会自动替你重新允许，请点“打开网络设置”手动开启。</div>
+  </section>`;
+
   return `
     <header class="topbar">
       <div class="brand"><div class="brand-mark">${icon('copy', 22)}</div><div><div class="brand-name">LanClip</div><div class="brand-sub">局域网剪贴板</div></div></div>
@@ -130,6 +143,8 @@ function snapshotMarkup(s: AppSnapshot): string {
           <div class="status-foot">${s.paused ? '<span>已暂停自动收发</span>' : onlinePeers > 0 ? `<span>${onlinePeers} 台在线，自动同步已开启</span>` : s.peers.length > 0 ? '<span>对方上线后会自动连接</span>' : '<span>配对后即可开始</span>'}</div>
         </div>
       </section>
+
+      ${networkMarkup}
 
       <div class="grid-two">
         <section class="card">
@@ -226,6 +241,8 @@ document.addEventListener('click', async (event) => {
   if (action === 'cancel-transfer') { await sendCommand({ kind: 'cancel_transfer', id: target.dataset.transfer ?? '' }); return; }
   if (action === 'open-inbox') { await sendCommand({ kind: 'open_inbox' }); return; }
   if (action === 'toggle-autostart') { await sendCommand({ kind: 'set_autostart', enabled: !s.autostart }); return; }
+  if (action === 'recheck-network') { await sendCommand({ kind: 'recheck_network' }); return; }
+  if (action === 'open-network-settings') { await sendCommand({ kind: 'open_network_settings' }); return; }
   if (action === 'choose-inbox') {
     try {
       const selected = await open({ directory: true, multiple: false, title: '选择接收文件的保存位置', defaultPath: s.inboxDir });

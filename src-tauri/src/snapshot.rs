@@ -54,6 +54,39 @@ pub struct PairingView {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NetworkCheckItem {
+    pub id: String,
+    pub label: String,
+    /// ok, info, warn or error
+    pub status: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkCheckView {
+    /// checking, ready or attention
+    pub status: String,
+    pub summary: String,
+    pub items: Vec<NetworkCheckItem>,
+    pub checked_at_ms: Option<u64>,
+    pub can_open_settings: bool,
+}
+
+impl NetworkCheckView {
+    pub fn checking() -> Self {
+        Self {
+            status: "checking".into(),
+            summary: "正在检查局域网环境…".into(),
+            items: Vec::new(),
+            checked_at_ms: None,
+            can_open_settings: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActivityView {
     pub summary: String,
     pub detail: Option<String>,
@@ -80,6 +113,7 @@ pub struct AppSnapshot {
     pub progress: ProgressSummary,
     pub pairing: Option<PairingView>,
     pub activity: Option<ActivityView>,
+    pub network_check: NetworkCheckView,
     pub fatal_error: Option<String>,
 }
 
@@ -100,5 +134,7 @@ pub enum UiCommand {
     SetQuota { bytes: u64 },
     SetInboxDir { dir: String },
     SetRetention { days: u32 },
+    RecheckNetwork,
+    OpenNetworkSettings,
     OpenInbox,
 }
