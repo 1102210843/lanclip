@@ -16,8 +16,10 @@ interface ProgressSummary { percent: number | null; bytesDone: number; bytesTota
 interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; networkCheck: NetworkCheckView; fatalError: string | null }
 type UiCommand = { kind: string; [key: string]: unknown };
 
+type TabId = 'devices' | 'transfers' | 'settings';
+const TAB_IDS: TabId[] = ['devices', 'transfers', 'settings'];
 let snapshot: AppSnapshot | null = null;
-const ui = { pairingOpen: false, address: '', code: '', error: '', quotaValue: '', inboxDir: '', networkDetailsOpen: false };
+const ui: { pairingOpen: boolean; address: string; code: string; error: string; quotaValue: string; inboxDir: string; networkDetailsOpen: boolean; activeTab: TabId } = { pairingOpen: false, address: '', code: '', error: '', quotaValue: '', inboxDir: '', networkDetailsOpen: false, activeTab: 'devices' };
 
 function esc(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
@@ -49,6 +51,7 @@ function icon(name: string, size = 20): string {
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     x: '<path d="m6 6 12 12M18 6 6 18"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.5a7 7 0 0 0 .1-1Z"/>',
+    transfer: '<path d="M7 7h11l-3-3M17 17H6l3 3M18 7l-3-3M6 17l3 3"/>',
   };
   return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] ?? ''}</svg>`;
 }
@@ -135,16 +138,10 @@ function snapshotMarkup(s: AppSnapshot): string {
     .map((days) => `<option value="${days}" ${days === s.retentionDays ? 'selected' : ''}>${days === 0 ? '仅按配额' : `保留 ${days} 天`}</option>`)
     .join('');
 
-  return `
-    <header class="topbar">
-      <div class="brand"><div class="brand-mark">${icon('copy', 22)}</div><div><div class="brand-name">LanClip</div><div class="brand-sub">局域网剪贴板</div></div></div>
-      <div class="top-actions">
-        <button class="btn ${s.paused ? 'btn-primary' : 'btn-soft'}" data-action="toggle-pause">${icon(s.paused ? 'play' : 'pause', 16)} ${s.paused ? '继续同步' : '暂停同步'}</button>
-        <button class="btn btn-primary" data-action="show-add">${icon('plus', 17)} 添加设备</button>
-      </div>
-    </header>
-    <main>
-      ${ui.error ? `<div class="error-banner" role="alert"><span>${esc(ui.error)}</span><button data-action="dismiss-error" aria-label="关闭提示">${icon('x', 16)}</button></div>` : ''}
+  const activeTab = ui.activeTab;
+
+  const deviceTabMarkup = `
+    <div class="tab-panel" id="panel-devices" role="tabpanel" aria-label="设备">
       <section class="hero-card">
         <div class="hero-main">
           <div class="eyebrow">这台设备</div>
@@ -159,21 +156,40 @@ function snapshotMarkup(s: AppSnapshot): string {
           <div class="status-foot">${s.paused ? '<span>已暂停自动收发</span>' : onlinePeers > 0 ? `<span>${onlinePeers} 台在线，自动同步已开启</span>` : s.peers.length > 0 ? '<span>对方上线后会自动连接</span>' : '<span>配对后即可开始</span>'}</div>
         </div>
       </section>
-
       ${networkMarkup}
 
-      <div class="grid-two">
+      <section class="card device-list-card">
+        <div class="card-head"><div><div class="eyebrow">信任设备</div><h2>已配对设备</h2></div><span class="count-badge">${s.peers.length}</span></div>
+        <div class="peer-list">${peerMarkup}</div>
+      </section>
+    </div>`;
+
+  const transferTabMarkup = `
+    <div class="tab-panel" id="panel-transfers" role="tabpanel" aria-label="传输">
+      <div class="page-heading">
+        <div><div class="eyebrow">文件与进度</div><h1>传输</h1><p>文件只发送给当前在线的已配对设备。失败、取消或被新复制取代时会丢弃，不续传，也不自动重试。</p></div>
+        <div class="page-stat"><span class="page-stat-number">${s.progress.activeCount > 0 ? (s.progress.percent === null ? '准备中' : `${s.progress.percent}%`) : '空闲'}</span><span>${s.progress.activeCount > 0 ? `${formatBytes(s.progress.bytesDone)} / ${formatBytes(s.progress.bytesTotal)}` : '没有正在进行的传输'}</span></div>
+      </div>
+      <div class="transfers-layout">
         <section class="card">
-          <div class="card-head"><div><div class="eyebrow">信任设备</div><h2>设备</h2></div><span class="count-badge">${s.peers.length}</span></div>
-          <div class="peer-list">${peerMarkup}</div>
-        </section>
-        <section class="card">
-          <div class="card-head"><div><div class="eyebrow">文件</div><h2>传输</h2></div>${s.progress.activeCount > 0 ? `<span class="count-badge accent">${s.progress.activeCount}</span>` : ''}</div>
+          <div class="card-head"><div><div class="eyebrow">实时进度</div><h2>当前传输</h2></div>${s.progress.activeCount > 0 ? `<span class="count-badge accent">${s.progress.activeCount}</span>` : ''}</div>
           <div class="transfer-list">${transferMarkup}</div>
           ${activityMarkup}
+          <p class="transfer-policy-note">${icon('shield', 15)} 传输失败、取消或断线会清理半成品并丢弃，不续传，也不会在重连后重发。</p>
         </section>
+        <aside class="card inbox-side-card">
+          <div class="card-head"><div><div class="eyebrow">接收文件</div><h2>收件箱</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开</button></div>
+          <div class="inbox-side-usage"><strong>${formatBytes(s.inboxUsedBytes)}</strong><span>已用 / ${formatBytes(s.inboxQuotaBytes)}</span></div>
+          <div class="usage-track" role="img" aria-label="收件箱已用 ${inboxPercent}%"><div class="usage-fill ${inboxPercent >= 85 ? 'is-high' : ''}" style="width:${inboxPercent}%"></div></div>
+          <p class="settings-help">${s.retentionDays === 0 ? '按天清理已关闭，仍会按配额清理。' : `默认保留 ${s.retentionDays} 天。`} 到期或用掉配额 90% 时，会自动删除最旧且未被当前剪贴板引用的批次；正在发送的源文件不会删除。</p>
+          <div class="inbox-side-path" title="${esc(s.inboxDir)}">${esc(s.inboxDir)}</div>
+        </aside>
       </div>
+    </div>`;
 
+  const settingsTabMarkup = `
+    <div class="tab-panel" id="panel-settings" role="tabpanel" aria-label="设置">
+      <div class="page-heading"><div><div class="eyebrow">本机选项</div><h1>设置</h1><p>调整接收文件的位置、配额和自动清理规则，以及登录时的启动行为。</p></div></div>
       <section class="card settings-card">
         <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与本机</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
         <div class="settings-layout">
@@ -196,7 +212,32 @@ function snapshotMarkup(s: AppSnapshot): string {
           </div>
         </div>
       </section>
-      <footer class="footnote">${icon('shield', 15)} 传输使用双方配对的密钥加密。暂停会立即取消正在进行的文件传输。</footer>
+    </div>`;
+
+  const footerBlock = `      <footer class="footnote">${icon('shield', 15)} 传输使用双方配对的密钥加密。暂停会立即取消正在进行的文件传输。</footer>`;
+
+  return `
+    <div class="app-header">
+      <header class="topbar">
+        <div class="brand"><div class="brand-mark">${icon('copy', 22)}</div><div><div class="brand-name">LanClip</div><div class="brand-sub">局域网剪贴板</div></div></div>
+        <div class="top-actions">
+          <span class="sync-chip tone-${status.tone}"><span class="status-dot"></span>${esc(status.label)}</span>
+          <button class="btn ${s.paused ? 'btn-primary' : 'btn-soft'}" data-action="toggle-pause">${icon(s.paused ? 'play' : 'pause', 16)} ${s.paused ? '继续同步' : '暂停同步'}</button>
+        </div>
+      </header>
+      <div class="tabbar">
+        <div class="tabs" role="tablist" aria-label="主导航">
+          <button class="tab ${activeTab === 'devices' ? 'active' : ''}" id="tab-devices" role="tab" aria-controls="panel-devices" aria-selected="${activeTab === 'devices'}" tabindex="${activeTab === 'devices' ? 0 : -1}" data-action="switch-tab" data-tab="devices">${icon('laptop', 16)} 设备${s.peers.length > 0 ? `<span class="tab-count">${s.peers.length}</span>` : ''}</button>
+          <button class="tab ${activeTab === 'transfers' ? 'active' : ''}" id="tab-transfers" role="tab" aria-controls="panel-transfers" aria-selected="${activeTab === 'transfers'}" tabindex="${activeTab === 'transfers' ? 0 : -1}" data-action="switch-tab" data-tab="transfers">${icon('transfer', 16)} 传输${s.progress.activeCount > 0 ? `<span class="tab-count accent">${s.progress.activeCount}</span>` : ''}</button>
+          <button class="tab ${activeTab === 'settings' ? 'active' : ''}" id="tab-settings" role="tab" aria-controls="panel-settings" aria-selected="${activeTab === 'settings'}" tabindex="${activeTab === 'settings' ? 0 : -1}" data-action="switch-tab" data-tab="settings">${icon('gear', 16)} 设置</button>
+        </div>
+        <button class="btn btn-primary tab-add" data-action="show-add">${icon('plus', 17)} 添加设备</button>
+      </div>
+    </div>
+    <main class="tab-content">
+      ${ui.error ? `<div class="error-banner" role="alert"><span>${esc(ui.error)}</span><button data-action="dismiss-error" aria-label="关闭提示">${icon('x', 16)}</button></div>` : ''}
+      ${activeTab === 'devices' ? deviceTabMarkup : activeTab === 'transfers' ? transferTabMarkup : settingsTabMarkup}
+      ${footerBlock}
     </main>
   `;
 }
@@ -226,6 +267,14 @@ function modalMarkup(s: AppSnapshot): string {
   return `<div class="modal-backdrop"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pair-title">${inner}</div></div>`;
 }
 
+function switchTab(tab: string): void {
+  if (!TAB_IDS.includes(tab as TabId)) return;
+  ui.activeTab = tab as TabId;
+  render();
+  window.scrollTo({ top: 0 });
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(`#tab-${tab}`)?.focus());
+}
+
 function render(): void {
   const app = document.getElementById('app')!;
   if (!snapshot) { app.innerHTML = `<div class="loading"><span class="spinner large"></span><p>正在打开 LanClip…</p></div>`; return; }
@@ -252,6 +301,7 @@ document.addEventListener('click', async (event) => {
   const action = target.dataset.action;
   const s = snapshot;
   if (action === 'dismiss-error') { ui.error = ''; render(); return; }
+  if (action === 'switch-tab') { switchTab(target.dataset.tab ?? ''); return; }
   if (action === 'show-add') { ui.pairingOpen = true; ui.error = ''; render(); return; }
   if (action === 'close-modal') { const hadPairing = !!s.pairing; ui.pairingOpen = false; if (hadPairing) { await sendCommand({ kind: 'cancel_pairing' }); } else render(); return; }
   if (action === 'begin-pairing') { ui.pairingOpen = true; await sendCommand({ kind: 'begin_pairing' }); return; }
@@ -320,6 +370,15 @@ document.addEventListener('change', async (event) => {
   const days = Number(select.value);
   if (!Number.isFinite(days) || days < 0 || days > 365) { ui.error = '保留天数无效'; render(); return; }
   await sendCommand({ kind: 'set_retention', days });
+});
+
+document.addEventListener('keydown', (event) => {
+  const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
+  if (!tab || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+  event.preventDefault();
+  const current = TAB_IDS.indexOf(ui.activeTab);
+  const offset = event.key === 'ArrowRight' ? 1 : -1;
+  switchTab(TAB_IDS[(current + offset + TAB_IDS.length) % TAB_IDS.length]);
 });
 
 async function boot(): Promise<void> {

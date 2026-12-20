@@ -10,6 +10,7 @@
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --all -- --check` | 格式化后通过 |
 | `pnpm --dir ui build`（TypeScript 严格检查 + Vite） | 通过 |
+| headless Chrome 布局检查 | 通过：1040 / 800 宽度，设备 / 传输 / 设置三标签，空传输、浅色 / 深色、左右键切换 |
 | macOS 真实剪贴板探针（`cargo run -p lanclip-platform --example clipboard_probe`） | 通过：中文 / emoji / 多行文本往返，两个文件 URL 往返，探针结束恢复原剪贴板 |
 | macOS debug 二进制启动冒烟 | 启动后无错误输出，监听 IPv4/IPv6 `45873`，随后已停止 |
 | `cargo check -p lanclip-platform --target x86_64-pc-windows-msvc` | 通过：Windows 剪贴板 / 平台适配编译检查（未链接、未运行） |
