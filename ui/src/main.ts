@@ -10,7 +10,7 @@ interface PairingView { stage: PairingStage; code: string | null; addresses: str
 interface ActivityView { summary: string; detail: string | null; success: boolean; atMs: number }
 interface TransferView { id: string; peerId: string; peerName: string; direction: 'send' | 'receive'; phase: 'preparing' | 'transferring' | 'finalizing'; bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number }
 interface ProgressSummary { percent: number | null; bytesDone: number; bytesTotal: number; activeCount: number; preparing: boolean }
-interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; fatalError: string | null }
+interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; fatalError: string | null }
 type UiCommand = { kind: string; [key: string]: unknown };
 
 let snapshot: AppSnapshot | null = null;
@@ -145,8 +145,9 @@ function snapshotMarkup(s: AppSnapshot): string {
       <section class="card settings-card">
         <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与启动</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
         <div class="settings-grid">
-          <div class="setting"><div><strong>接收文件</strong><p>已用 ${formatBytes(s.inboxUsedBytes)}，配额 ${formatBytes(s.inboxQuotaBytes)}。文件不会自动删除；清理后旧剪贴板引用会失效。</p><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small" data-action="set-inbox">应用</button></div></div></div>
+          <div class="setting"><div><strong>接收文件</strong><p>已用 ${formatBytes(s.inboxUsedBytes)}，配额 ${formatBytes(s.inboxQuotaBytes)}。${s.retentionDays === 0 ? '按天自动清理已关闭' : `已接收批次默认保留 ${s.retentionDays} 天`}；到期或空间吃紧时，自动删除最旧且未被当前剪贴板引用的批次。正在引用的文件受保护，手动删除或更换收件箱后旧引用会失效。</p><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small" data-action="set-inbox">应用</button></div></div></div>
           <div class="quota-control"><label for="quota-gb">配额 (GiB)</label><div class="inline-control"><input id="quota-gb" data-field="quotaValue" type="number" min="0.25" max="10240" step="1" value="${ui.quotaValue || Math.round(s.inboxQuotaBytes / 1024 ** 3)}" /><button class="btn btn-small" data-action="set-quota">应用</button></div></div>
+          <div class="setting horizontal retention-setting"><div><strong>自动清理</strong><p>超过保留期即删除；用量达到配额 90% 时清理到约 80%，配额本身是接收新文件的硬上限。当前剪贴板引用的批次及正在发送的源文件不会删除。</p></div><select id="retention-days" aria-label="已接收文件保留天数">${[1, 3, 7, 14, 30, 0].concat([s.retentionDays]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b)).map((days) => `<option value="${days}" ${days === s.retentionDays ? 'selected' : ''}>${days === 0 ? '仅按配额' : `保留 ${days} 天`}</option>`).join('')}</select></div>
           <div class="setting horizontal"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
           <div class="setting horizontal"><div><strong>局域网发现</strong><p>${s.mdnsAvailable ? 'mDNS 已启用；即使发现不可用，也可以输入对方的 IP:端口。' : 'mDNS 不可用。请在添加设备时手动输入对方的 IP:端口。'}</p></div><span class="mini-pill ${s.mdnsAvailable ? 'ok' : 'warn'}">${s.mdnsAvailable ? '可用' : '不可用'}</span></div>
         </div>
@@ -251,6 +252,14 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter') return;
   const input = event.target as HTMLInputElement | null;
   if (input && ['pair-address', 'pair-code'].includes(input.id ?? '')) { event.preventDefault(); document.querySelector<HTMLElement>('[data-action="submit-pair"]')?.click(); }
+});
+
+document.addEventListener('change', async (event) => {
+  const select = event.target as HTMLSelectElement;
+  if (select.id !== 'retention-days') return;
+  const days = Number(select.value);
+  if (!Number.isFinite(days) || days < 0 || days > 365) { ui.error = '保留天数无效'; render(); return; }
+  await sendCommand({ kind: 'set_retention', days });
 });
 
 async function boot(): Promise<void> {

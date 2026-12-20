@@ -2,6 +2,7 @@
 
 pub mod crypto;
 pub mod files;
+pub mod inbox;
 pub mod model;
 pub mod progress;
 pub mod protocol;

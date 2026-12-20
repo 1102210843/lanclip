@@ -70,6 +70,7 @@ pub struct AppSnapshot {
     pub inbox_dir: String,
     pub inbox_used_bytes: u64,
     pub inbox_quota_bytes: u64,
+    pub retention_days: u32,
     pub addresses: Vec<String>,
     pub port: u16,
     pub mdns_available: bool,
@@ -98,5 +99,6 @@ pub enum UiCommand {
     SetAutostart { enabled: bool },
     SetQuota { bytes: u64 },
     SetInboxDir { dir: String },
+    SetRetention { days: u32 },
     OpenInbox,
 }

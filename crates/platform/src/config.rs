@@ -1,4 +1,7 @@
-use lanclip_core::{PeerRecord, DEFAULT_INBOX_QUOTA};
+use lanclip_core::{
+    inbox::{BatchRecord, InboxIndex, INBOX_INDEX_VERSION},
+    PeerRecord, DEFAULT_INBOX_QUOTA,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -13,6 +16,12 @@ pub struct AppConfig {
     pub peers: Vec<PeerRecord>,
     pub inbox_dir: String,
     pub inbox_quota_bytes: u64,
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
+}
+
+fn default_retention_days() -> u32 {
+    lanclip_core::inbox::DEFAULT_RETENTION_DAYS
 }
 
 impl AppConfig {
@@ -26,6 +35,7 @@ impl AppConfig {
             peers: Vec::new(),
             inbox_dir: default_inbox_dir().to_string_lossy().into_owned(),
             inbox_quota_bytes: DEFAULT_INBOX_QUOTA,
+            retention_days: lanclip_core::inbox::DEFAULT_RETENTION_DAYS,
         }
     }
     pub fn inbox_path(&self) -> PathBuf {
@@ -133,9 +143,14 @@ pub fn inbox_bytes(path: &Path) -> u64 {
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
+            let name = entry.file_name();
             if meta.is_dir() {
-                walk(&path, total);
-            } else if meta.is_file() {
+                // Partial receives are bounded separately and are never part of completed usage.
+                if name != ".incoming" {
+                    walk(&path, total);
+                }
+            } else if meta.is_file() && !name.to_string_lossy().starts_with(".lanclip-batches.json")
+            {
                 *total = total.saturating_add(meta.len());
             }
         }
@@ -145,9 +160,66 @@ pub fn inbox_bytes(path: &Path) -> u64 {
     total
 }
 
+/// Metadata lives beside the inbox so changing inbox directories does not mix their histories.
+pub fn inbox_index_path(inbox: &Path) -> PathBuf {
+    inbox.join(".lanclip-batches.json")
+}
+
+/// Missing or unreadable metadata yields an empty index: unknown directories are never auto-deleted.
+pub fn load_inbox_index(inbox: &Path) -> InboxIndex {
+    let Ok(bytes) = fs::read(inbox_index_path(inbox)) else {
+        return InboxIndex::default();
+    };
+    let Ok(mut index) = serde_json::from_slice::<InboxIndex>(&bytes) else {
+        return InboxIndex::default();
+    };
+    if index.version != INBOX_INDEX_VERSION {
+        return InboxIndex::default();
+    }
+    let mut seen = std::collections::HashSet::new();
+    index.batches.retain(|batch| {
+        let valid_name = !batch.name.is_empty()
+            && !batch.name.contains(['/', '\\'])
+            && batch.name != "."
+            && batch.name != ".."
+            && batch.name != ".incoming";
+        valid_name && seen.insert(batch.name.clone()) && inbox.join(&batch.name).is_dir()
+    });
+    index
+}
+
+pub fn save_inbox_index(inbox: &Path, index: &InboxIndex) -> Result<(), String> {
+    fs::create_dir_all(inbox).map_err(|e| format!("无法创建收件箱：{e}"))?;
+    let bytes =
+        serde_json::to_vec_pretty(index).map_err(|e| format!("无法序列化收件箱索引：{e}"))?;
+    let path = inbox_index_path(inbox);
+    let temp = inbox.join(format!(".lanclip-batches.json.tmp-{}", std::process::id()));
+    fs::write(&temp, bytes).map_err(|e| format!("无法保存收件箱索引：{e}"))?;
+    replace_file(&temp, &path).map_err(|e| format!("无法替换收件箱索引：{e}"))
+}
+
+/// Adds or updates the record for a just-committed batch.
+pub fn record_batch(inbox: &Path, record: BatchRecord) -> Result<(), String> {
+    let mut index = load_inbox_index(inbox);
+    index.batches.retain(|batch| batch.name != record.name);
+    index.batches.push(record);
+    save_inbox_index(inbox, &index)
+}
+
+pub fn remove_batch_records(inbox: &Path, removed: &[BatchRecord]) -> Result<(), String> {
+    let mut index = load_inbox_index(inbox);
+    let names: std::collections::HashSet<&str> =
+        removed.iter().map(|batch| batch.name.as_str()).collect();
+    index
+        .batches
+        .retain(|batch| !names.contains(batch.name.as_str()));
+    save_inbox_index(inbox, &index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn config_round_trip_and_name_cleaning() {
         let dir = std::env::temp_dir().join(format!("lanclip-config-{}", std::process::id()));
@@ -160,5 +232,50 @@ mod tests {
         let loaded = load_or_create(&path).unwrap();
         assert_eq!(loaded.device_name, config.device_name);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn inbox_index_ignores_unknown_and_missing_batches() {
+        let dir = std::env::temp_dir().join(format!("lanclip-index-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("known")).unwrap();
+        fs::create_dir_all(dir.join("unregistered")).unwrap();
+        record_batch(
+            &dir,
+            BatchRecord {
+                name: "known".into(),
+                created_at_ms: 1,
+                bytes: 4,
+                file_count: 1,
+            },
+        )
+        .unwrap();
+        record_batch(
+            &dir,
+            BatchRecord {
+                name: "gone".into(),
+                created_at_ms: 2,
+                bytes: 5,
+                file_count: 1,
+            },
+        )
+        .unwrap();
+        let index = load_inbox_index(&dir);
+        assert_eq!(index.batches.len(), 1);
+        assert_eq!(index.batches[0].name, "known");
+        assert_eq!(inbox_bytes(&dir), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Removes partial receive directories left by an earlier crash. Only safe at startup, when the
+/// single-instance desktop process cannot have an active incoming transfer.
+#[allow(clippy::items_after_test_module)]
+pub fn cleanup_incoming_temps(inbox: &Path) -> Result<(), String> {
+    let incoming = inbox.join(".incoming");
+    match fs::remove_dir_all(&incoming) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("无法清理未完成的接收文件：{error}")),
     }
 }

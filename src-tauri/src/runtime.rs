@@ -1,5 +1,6 @@
 use lanclip_core::{
     files::{self, PreparedManifest, SourceEntry},
+    inbox::{plan_cleanup, BatchRecord, CleanupPlan, InboxIndex},
     model::*,
     progress::*,
     protocol::*,
@@ -250,6 +251,8 @@ struct Runtime {
     pair_failures: u32,
     inbox_used_bytes: u64,
     last_inbox_scan: Instant,
+    inbox_index: InboxIndex,
+    last_cleanup_at: Instant,
     last_published: Option<String>,
     dirty: bool,
 }
@@ -298,6 +301,7 @@ fn initial_snapshot(
         inbox_dir: config.inbox_dir.clone(),
         inbox_used_bytes: 0,
         inbox_quota_bytes: config.inbox_quota_bytes,
+        retention_days: config.retention_days,
         addresses,
         port,
         mdns_available: true,
@@ -315,6 +319,7 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
     let config_path = config::config_path();
     let mut config = config::load_or_create(&config_path)?;
     config::ensure_inbox(&config.inbox_path())?;
+    let _ = config::cleanup_incoming_temps(&config.inbox_path());
     let secret_store = SecretStore::new();
     let identity = secret_store.load_or_create_identity()?;
     let mut peers = HashMap::new();
@@ -348,6 +353,10 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         snapshot: shared,
     };
     let inbox_used_bytes = config::inbox_bytes(&config.inbox_path());
+    let inbox_index = config::load_inbox_index(&config.inbox_path());
+    let last_cleanup_at = Instant::now()
+        .checked_sub(Duration::from_secs(60))
+        .unwrap_or_else(Instant::now);
     let mut runtime = Runtime {
         app,
         handle: handle.clone(),
@@ -383,6 +392,8 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         pair_failures: 0,
         inbox_used_bytes,
         last_inbox_scan: Instant::now(),
+        inbox_index,
+        last_cleanup_at,
         last_published: None,
         dirty: true,
     };
@@ -530,6 +541,7 @@ impl Runtime {
             inbox_dir: self.config.inbox_dir.clone(),
             inbox_used_bytes: self.inbox_used_bytes,
             inbox_quota_bytes: self.config.inbox_quota_bytes,
+            retention_days: self.config.retention_days,
             addresses: self.addresses.clone(),
             port: self.port,
             mdns_available: self.mdns_available,
@@ -661,6 +673,10 @@ impl Runtime {
                 self.inbox_used_bytes = used;
                 self.dirty = true;
             }
+        }
+        if self.last_cleanup_at.elapsed() >= Duration::from_secs(60) {
+            self.last_cleanup_at = Instant::now();
+            self.cleanup_inbox(0, false).await;
         }
         self.try_dials();
         self.publish(false);
@@ -1625,11 +1641,37 @@ impl Runtime {
                     return Ok(());
                 }
                 config::ensure_inbox(&path)?;
+                let _ = config::cleanup_incoming_temps(&path);
                 self.config.inbox_dir = path.to_string_lossy().into_owned();
                 self.inbox_used_bytes = config::inbox_bytes(&path);
+                self.inbox_index = config::load_inbox_index(&path);
                 self.last_inbox_scan = Instant::now();
+                self.last_cleanup_at = Instant::now()
+                    .checked_sub(Duration::from_secs(60))
+                    .unwrap_or_else(Instant::now);
                 let _ = self.persist_config();
                 self.set_activity("已更改收件箱位置", None, true);
+                Ok(())
+            }
+            UiCommand::SetRetention { days } => {
+                if days > 365 {
+                    return Err("自动清理天数必须在 0 到 365 之间（0 表示按配额清理）".into());
+                }
+                self.config.retention_days = days;
+                let _ = self.persist_config();
+                self.last_cleanup_at = Instant::now()
+                    .checked_sub(Duration::from_secs(60))
+                    .unwrap_or_else(Instant::now);
+                self.set_activity(
+                    if days == 0 {
+                        "已关闭按天自动清理，仍会按配额清理".to_string()
+                    } else {
+                        format!("接收的文件保留 {days} 天后自动清理")
+                    },
+                    None,
+                    true,
+                );
+                self.dirty = true;
                 Ok(())
             }
             UiCommand::OpenInbox => {
@@ -1666,7 +1708,10 @@ impl Runtime {
                 event_id,
                 version,
                 manifest,
-            } => self.handle_file_offer(peer, event_id, version, manifest),
+            } => {
+                self.handle_file_offer(peer, event_id, version, manifest)
+                    .await
+            }
             WireMessage::FileAccept { event_id } => self.handle_file_accept(peer, event_id),
             WireMessage::FileChunk {
                 event_id,
@@ -1759,7 +1804,7 @@ impl Runtime {
         }
     }
 
-    fn handle_file_offer(
+    async fn handle_file_offer(
         &mut self,
         peer: DeviceId,
         event_id: EventId,
@@ -1797,10 +1842,9 @@ impl Runtime {
             }
         };
         let total = prepared.total_bytes;
-        let used = config::inbox_bytes(&self.config.inbox_path());
-        self.inbox_used_bytes = used;
-        let quota = self.config.inbox_quota_bytes;
-        if total > quota.saturating_sub(used) {
+        // A newer offer supersedes the older in-flight receive before we try to make room.
+        self.drop_incoming(Some(CancelReason::Superseded), None);
+        if !self.cleanup_inbox(total, true).await {
             self.send_ack(
                 peer,
                 event_id,
@@ -1809,7 +1853,7 @@ impl Runtime {
             );
             self.set_activity(
                 "接收文件失败",
-                Some("收件箱配额不足，请清理收件箱或调高配额".into()),
+                Some("收件箱配额不足；当前剪贴板引用的文件受保护，请先复制其他内容、清理收件箱或调高配额".into()),
                 false,
             );
             return;
@@ -1827,7 +1871,6 @@ impl Runtime {
                 return;
             }
         }
-        self.drop_incoming(Some(CancelReason::Superseded), None);
         let final_dir = unique_batch_dir(&inbox, event_id);
         let temp_root =
             inbox
@@ -2319,6 +2362,11 @@ impl Runtime {
                     .inbox_used_bytes
                     .saturating_add(inc.prepared.total_bytes);
                 self.last_inbox_scan = Instant::now();
+                self.record_received_batch(
+                    &final_dir,
+                    inc.prepared.total_bytes,
+                    inc.prepared.file_count,
+                );
                 self.send_ack(peer, event_id, AckStatus::Applied, None);
                 self.set_activity(
                     format!(
@@ -2329,6 +2377,10 @@ impl Runtime {
                     None,
                     true,
                 );
+                // The new batch is now the clipboard's protected batch, so pressure/TTL cleanup
+                // can safely remove older batches without breaking the just-set clipboard.
+                self.last_cleanup_at = Instant::now();
+                self.cleanup_inbox(0, false).await;
             }
             Err(error) => {
                 self.drop_incoming(
@@ -2340,6 +2392,122 @@ impl Runtime {
             }
         }
         self.dirty = true;
+    }
+
+    fn protect_path(&self, path: &std::path::Path, protected: &mut HashSet<String>) {
+        let inbox = self.config.inbox_path();
+        let Ok(relative) = path.strip_prefix(&inbox) else {
+            return;
+        };
+        let Some(std::path::Component::Normal(first)) = relative.components().next() else {
+            return;
+        };
+        let name = first.to_string_lossy().into_owned();
+        if self
+            .inbox_index
+            .batches
+            .iter()
+            .any(|batch| batch.name == name)
+        {
+            protected.insert(name);
+        }
+    }
+
+    /// Applies age retention and quota pressure using only batches recorded in the inbox index.
+    /// The clipboard's current file batch and files used by an active outgoing transfer are never deleted.
+    /// Returns whether a pending incoming event fits after the planned eviction.
+    async fn cleanup_inbox(&mut self, pending_bytes: u64, require_fit: bool) -> bool {
+        let inbox = self.config.inbox_path();
+        let actual = config::inbox_bytes(&inbox);
+        self.inbox_used_bytes = actual;
+        let indexed: u64 = self
+            .inbox_index
+            .batches
+            .iter()
+            .map(|batch| batch.bytes)
+            .sum();
+        let overhead = actual.saturating_sub(indexed);
+        let mut protected = HashSet::new();
+        match self.clipboard.read_now().await {
+            Ok(snapshot) => {
+                if let Some(ClipboardData::Files(paths)) = snapshot.data {
+                    for path in paths {
+                        self.protect_path(std::path::Path::new(&path), &mut protected);
+                    }
+                }
+            }
+            Err(_) => {
+                for batch in &self.inbox_index.batches {
+                    protected.insert(batch.name.clone());
+                }
+            }
+        }
+        if let Some(outgoing) = &self.outgoing {
+            for source in outgoing.sources.iter() {
+                self.protect_path(&source.source, &mut protected);
+            }
+        }
+        let plan = plan_cleanup(
+            &self.inbox_index.batches,
+            &protected,
+            now_ms(),
+            self.config.inbox_quota_bytes,
+            pending_bytes.saturating_add(overhead),
+            self.config.retention_days,
+        );
+        if require_fit && !plan.fits {
+            return false;
+        }
+        self.apply_cleanup_plan(inbox, plan).await;
+        true
+    }
+
+    async fn apply_cleanup_plan(&mut self, inbox: PathBuf, plan: CleanupPlan) {
+        if plan.remove.is_empty() {
+            return;
+        }
+        let mut removed_names = HashSet::new();
+        for batch in &plan.remove {
+            let path = inbox.join(&batch.name);
+            match tokio::fs::remove_dir_all(&path).await {
+                Ok(()) => {
+                    removed_names.insert(batch.name.clone());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    removed_names.insert(batch.name.clone());
+                }
+                Err(_) => {}
+            }
+        }
+        if removed_names.is_empty() {
+            return;
+        }
+        self.inbox_index
+            .batches
+            .retain(|batch| !removed_names.contains(&batch.name));
+        let _ = config::save_inbox_index(&inbox, &self.inbox_index);
+        self.inbox_used_bytes = config::inbox_bytes(&inbox);
+        self.last_inbox_scan = Instant::now();
+        self.dirty = true;
+    }
+
+    fn record_received_batch(&mut self, final_dir: &std::path::Path, bytes: u64, file_count: u32) {
+        let Some(name) = final_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+        else {
+            return;
+        };
+        self.inbox_index.batches.retain(|batch| batch.name != name);
+        self.inbox_index.batches.push(BatchRecord {
+            name,
+            created_at_ms: now_ms(),
+            bytes,
+            file_count,
+        });
+        let inbox = self.config.inbox_path();
+        let _ = config::save_inbox_index(&inbox, &self.inbox_index);
     }
 
     fn respond_pairing(&mut self, accept: bool) -> Result<(), String> {
