@@ -80,6 +80,7 @@ ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收�
 
 - `Runtime.clipboard_history` 仅在内存里保存 `ClipboardData`，上限 50 条、总文本 / 路径预算 512 KiB；超预算的条目不入列表。相同内容再次出现时先移除旧条目再插入顶部，避免重复。
 - 首页初始快照只以 `version=None` 收集一次（敏感 / 临时内容跳过），不触发同步；随后每次 `begin_local_intent`（本机复制、暂停时的本机复制、历史条目再次复制）记录版本；远端文本写成功、远端文件批次写入剪贴板成功后也记录。`is_current` 通过条目版本是否等于 `current_version` 计算。
+- `clipboard_content` 记住当前系统剪贴板的已支持内容（敏感快照置空）。本地再次检测到完全相同的非敏感内容时，`handle_local_snapshot` 不递增版本、不取消传输、不派发网络消息，只用 `current_version` 调 `remember_clipboard` 把历史条目移到顶部并更新时间。历史条目“复制”也走同一判定；内容确实不同才进入 `begin_local_intent`。`SendCurrent` 手动发送仍按显式的新事件处理。
 - 状态快照只发前 360 个 Unicode 字符的折叠预览（文件只列前 4 个名字），不向 WebView 发送完整文本。`UseClipboardEntry` 由运行时按 id 读取内存中的完整内容，先校验文件仍存在，再写入系统剪贴板并调用 `begin_local_intent`，相当于一次新的本地复制。`ClearClipboardHistory` 只清空列表，不改当前系统剪贴板。
 - 列表不持久化；退出应用即清空。敏感 / 临时剪贴板不记录。
 

@@ -263,6 +263,7 @@ struct Runtime {
     counter: u64,
     current_version: Option<Version>,
     clipboard_initialized: bool,
+    clipboard_content: Option<ClipboardData>,
     clipboard_history: Vec<ClipboardHistoryEntry>,
     clipboard_history_next_id: u64,
     activity: Option<ActivityView>,
@@ -283,6 +284,17 @@ struct Runtime {
     local_network_permission: LocalNetworkPermission,
     last_published: Option<String>,
     dirty: bool,
+}
+
+fn is_duplicate_clipboard_copy(
+    previous: Option<&ClipboardData>,
+    snapshot: &ClipboardSnapshot,
+) -> bool {
+    !snapshot.sensitive
+        && snapshot
+            .data
+            .as_ref()
+            .is_some_and(|data| previous == Some(data))
 }
 
 fn clipboard_data_available(data: &ClipboardData) -> bool {
@@ -476,6 +488,7 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         counter: 0,
         current_version: None,
         clipboard_initialized: false,
+        clipboard_content: None,
         clipboard_history: Vec::new(),
         clipboard_history_next_id: 1,
         activity: None,
@@ -1694,13 +1707,31 @@ impl Runtime {
     async fn handle_local_snapshot(&mut self, snapshot: ClipboardSnapshot) {
         if !self.clipboard_initialized {
             self.clipboard_initialized = true;
+            self.clipboard_content = if snapshot.sensitive {
+                None
+            } else {
+                snapshot.data.clone()
+            };
             self.remember_snapshot(&snapshot, "本机".into(), None);
+            return;
+        }
+        // Copying exactly the current clipboard content again should only refresh
+        // its recency in the list. It is not a new network event and must not cancel
+        // an in-flight transfer.
+        if is_duplicate_clipboard_copy(self.clipboard_content.as_ref(), &snapshot) {
+            self.remember_snapshot(&snapshot, "本机".into(), self.current_version);
+            self.set_activity("剪贴板内容未变化，未重复发送", None, true);
             return;
         }
         self.begin_local_intent(snapshot).await;
     }
 
     async fn begin_local_intent(&mut self, snapshot: ClipboardSnapshot) {
+        self.clipboard_content = if snapshot.sensitive {
+            None
+        } else {
+            snapshot.data.clone()
+        };
         let version = self.bump_local_intent();
         self.remember_snapshot(&snapshot, "本机".into(), Some(version));
         self.cancel_outgoing_all(true, CancelReason::Superseded);
@@ -1743,7 +1774,7 @@ impl Runtime {
             self.set_activity("无法写入本机剪贴板", Some(error.clone()), false);
             return Err(error);
         }
-        self.begin_local_intent(ClipboardSnapshot {
+        self.handle_local_snapshot(ClipboardSnapshot {
             sequence: 0,
             sensitive: false,
             data: Some(data),
@@ -2207,6 +2238,7 @@ impl Runtime {
                 self.cancel_outgoing_all(true, CancelReason::Superseded);
                 self.current_version = Some(version);
                 self.counter = self.counter.max(version.counter);
+                self.clipboard_content = Some(ClipboardData::Text(text.clone()));
                 self.remember_clipboard(ClipboardData::Text(text), name.clone(), Some(version));
                 self.send_ack(peer, event_id, AckStatus::Applied, None);
                 self.set_activity(format!("已接收来自 {name} 的文本"), None, true);
@@ -2817,6 +2849,7 @@ impl Runtime {
                 self.cancel_outgoing_all(true, CancelReason::Superseded);
                 self.current_version = Some(inc.version);
                 self.counter = self.counter.max(inc.version.counter);
+                self.clipboard_content = Some(ClipboardData::Files(history_paths.clone()));
                 self.remember_clipboard(
                     ClipboardData::Files(history_paths),
                     name.clone(),
@@ -3322,5 +3355,27 @@ mod clipboard_history_tests {
         assert!(!clipboard_data_available(&ClipboardData::Files(vec![
             "/this-lanclip-history-path-does-not-exist".into(),
         ])));
+    }
+
+    #[test]
+    fn only_identical_non_sensitive_content_is_a_duplicate_copy() {
+        let same = ClipboardData::Text("same".into());
+        let snapshot = ClipboardSnapshot {
+            sequence: 2,
+            sensitive: false,
+            data: Some(same.clone()),
+        };
+        assert!(is_duplicate_clipboard_copy(Some(&same), &snapshot));
+        assert!(!is_duplicate_clipboard_copy(None, &snapshot));
+        assert!(!is_duplicate_clipboard_copy(
+            Some(&ClipboardData::Text("other".into())),
+            &snapshot,
+        ));
+        let sensitive = ClipboardSnapshot {
+            sequence: 3,
+            sensitive: true,
+            data: Some(same.clone()),
+        };
+        assert!(!is_duplicate_clipboard_copy(Some(&same), &sensitive));
     }
 }
