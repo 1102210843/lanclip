@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>LanClip 需要使用本地网络在您已配对的 Mac 和 Windows 设备之间直接传输剪贴板与文件。</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_lanclip._tcp</string>
+  </array>
+</dict>
+</plist>

@@ -1,0 +1,62 @@
+# 架构
+
+## 工作区
+
+```
+crates/core        平台无关：模型、配对 / Noise 封装、协议、分片、文件规则、进度视图
+crates/platform    系统适配：剪贴板、钥匙串、配置、mDNS、配对和会话网络、托盘图标渲染
+src-tauri          Tauri 宿主：运行时 actor、剪贴板线程、文件任务、托盘、命令、窗口生命周期
+ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收正文 / 文件内容
+```
+
+## 进程与线程
+
+- `clipboard_service` 是单独的阻塞线程：每 250 ms 读一次系统剪贴板，处理写入请求。它对自动写入保存 `(sequence, fingerprint)`，监听线程看到这次变化时不会把它送去同步。它把剪贴板变化送入 actor。
+- actor 是 Tokio 任务，独占设备身份、对端公钥 / 预共享密钥、同步版本、进行中的发送和接收。所有 UI 命令通过同一有界事件通道进入 actor。网络读写、文件枚举 / 流和磁盘清理是它派生的工作任务，结果通过事件回到 actor。
+- 每个已配对连接有独立 reader / writer 任务，共享 `Arc<Mutex<Noise TransportState>>`。只持有锁执行一次加密或解密，不跨 await。每个连接写权限由 actor 发到该连接的无界消息通道；应用层传输窗口限制实际在途文件块。
+- actor 每 250 ms tick 一次：发布 UI 快照、检查配对过期、尝试重连、更新收件箱占用。发布前会序列化去重，托盘和界面使用同一份 `AppSnapshot`。
+
+## 身份与配对
+
+- 安装身份是 X25519 密钥。`DeviceId = SHA-256(public_key)[..16]`，指纹是 SHA-256(public_key)[..4]。身份密钥和每对设备的 32 字节预共享密钥在系统钥匙串；配置只包含设备名称、公钥、已知地址、启用状态、收件箱设置。
+- 配对码是 8 位无歧义字符（不含 I/O/0/1），显示为 `ABCD-EFGH`，两分钟有效，同一轮五次认证失败后失效。
+- 配对流程（TCP，明文 prelude 仅说明这是配对连接）：
+  1. 发起方发送 `Start`：版本、长期公钥、随机 nonce、SPAKE2 第一条消息；响应方回 `Reply`。两个 SPAKE2 实例使用同一个 domain identity，以规范化配对码作为密码。
+  2. `finish_pairing` 计算双方 long-term key、nonce、两条 SPAKE 消息的 transcript hash，用 HKDF 派生两个方向的 AEAD key 和 PSK。
+  3. 双方各发一条 AEAD 加密的名称。响应方 UI 显示名称、指纹、地址；用户允许后才发加密的 Decision。发起方只有读到 `true` 才保存配对。
+- 任何一步失败都不保存信任。所有对端单独存密钥。新增配对不会覆盖旧配对；重复配对同一设备会替换旧密钥并关闭旧会话。
+
+## 会话
+
+- 发起方先写 `LCP1`、模式 `2` 和自身 DeviceId 作为路由提示；服务端只在已配对且启用的记录中选择对方的固定公钥和 PSK。提示本身不构成认证，真正的认证由 Noise 完成。
+- Noise 参数：`Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s`，双方都预置本地私钥、固定对端公钥和 PSK。握手后再次比较 `get_remote_static()` 与固定公钥。
+- 握手后双方通过加密通道交换 `Hello {protocol_version, device_id, name}`；版本、DeviceId、名称长度不合法就关闭。名称可在会话中确认，对端记录会更新。
+- 应用帧使用长度前缀的 postcard 编码。序列化消息超过 16 KiB 时，`Fragmenter` 拆为带 message id / index / total 的 16 KiB 分片，`Reassembler` 在 4 MiB 上限内按序重组。Noise 密文长度上限 65,535，外框另有最大长度。
+- 自动重连只由 DeviceId 较小的一端发起；两端都监听。连接失败后按指数退避（1、2、4… 最多 30 秒）并加抖动重试。已知地址和附近的 mDNS 地址都作为候选，最多 16 个；连接尝试 / 握手有超时。新连接替换同一对端的旧连接。
+- `CloseRequested` 只隐藏窗口；退出托盘才结束进程。单实例插件阻止重复启动。登录启动带 `--hidden`。
+
+## 同步顺序
+
+- 进程启动生成随机 epoch。本地复制 `counter += 1`，版本为 `(epoch, counter, device_id)`。接收事件时只接受严格大于 `max(current_version, active_incoming.version)` 的版本，否则回执 `AlreadyCurrent` 或 `Superseded`。
+- 本地复制（包括暂停时和不可共享内容）先更新本机 current version，并取消所有旧传输；这使旧剪贴板内容不会迟到覆盖新意图。成功写入远端文本 / 完整文件后，current version 才变成远端版本，同时取消本机旧发送。
+- 文本直接发往所有在线且启用的对端，每个对端有独立 Ack；文件发送对每个对端有独立 `OutPeer`、取消标记、确认字节 watch channel、准备 / 传输 / 完成阶段。
+- 收到文本后先检查暂停、启用和版本，再串行调用剪贴板线程写入。写入成功才回执 Applied 并更新版本。不能原子地“先检查版本再写操作系统剪贴板”，因此存在极短竞态：用户恰好在检查之后再次复制，可能会短暂出现旧内容。界面复制到的下一条本地事件会重新成为最新版本。
+- 文件的事件比文本多出以下步骤：Offer → Accept → 若干 FileChunk / FileEnd → FileComplete → Ack。发送端应用窗口 512 KiB：当前 offset 减去接收端累计确认字节达到窗口就等 watch 更新。每个 FileChunk 16 KiB；接收端文件任务每写一块回 FileProgress，Sender 用其推进窗口和进度。
+- 接收端 actor 验证文件序号、偏移、声明大小和消息顺序；文件任务再验证实际大小、SHA-256、flush 和最终重命名。任一步失败并不改剪贴板。
+
+## 文件
+
+- `collect_files` 递归收集普通文件、隐藏文件、空目录，排序以稳定；任何 symlink / 重解析点 / 特殊文件拒绝整个选择。`SourceEntry` 记录源路径、大小、修改时间。发送时打开文件读取声明长度，结束后再读一个字节并比较修改时间，发现变化则失败。
+- 接收用 `prepare_manifest`：禁止绝对路径、`..`、空分量、缺失父目录和重复项；macOS 只替换不能作路径的字符，Windows 还处理 `<>:"|?*`、尾随点和空格、CON/PRN/AUX/NUL/COM1..9/LPT1..9 以及大小写冲突；重名加 ` (2)` 等后缀。因此 `safe_path` 永远位于批次目录内。
+- 接收批次在 `Inbox/.incoming/<timestamp-event>` 写入，全部成功后原子 rename 到 `Inbox/<timestamp_shortid>`，再把该批次里每个顶层项目的绝对文件 URL 写到系统剪贴板。剪贴板指向项目本身，而不是多包一层批次目录。
+- 收件箱配额默认 20 GiB，至少 256 MiB 可修改；Offer 时检查配额与磁盘剩余（额外留 64 MiB）。已完成文件不自动删除，也不因为后续剪贴板指向文本而删除。用户删除文件后旧剪贴板引用会失效。
+- 每对端每事件最多 10,000 项。文本上限 256 KiB。首版不做断点续传：取消、断线、较新事件都丢弃现有临时批次。
+- macOS 通过 `NSURL` + `NSPasteboard.writeObjects` 提供文件 URL；读取用 pasteboard item 的 file URL 类型。Windows 通过 `CF_HDROP` / `DROPFILES` 与 `CF_UNICODETEXT`。
+
+## 进度与托盘
+
+- `TransferView.percent()` 只用于活动传输，上限是 99；完成并提交后该视图被移除。0 字节清单进入 Finalizing 时才显示 99。
+- `ProgressSummary` 对所有活动对端 / 方向按字节加权；只要有一个 Preparing，就不显示假百分比。
+- 平台任务用同一个 `ProgressSummary` 和 `TransferView` 渲染托盘：macOS 模板图标 + 环形进度 + `↑ 42%` 文本，Windows 彩色环形图标 + 精度在 tip / 菜单。图标由 `tray_icon.rs` 的 SDF 绘制器在本地生成 64×64 RGBA，不依赖字体或网络。
+- 更新来自 actor 的 tick（250 ms），避免每个网络分块都重画菜单。鼠标提示和托盘菜单同时显示精确字节、文件计数；每个活动传输的菜单项以 `cancel:<transfer_id>` 为 id，点击会走与主窗口相同的取消路径。
+- 空闲 / 暂停 / 错误分别有独立托盘状态图标；暂停会取消文件传输。

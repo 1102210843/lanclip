@@ -1,0 +1,268 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import './style.css';
+
+type PairingStage = 'offering' | 'waiting' | 'approval' | 'failed';
+interface DeviceView { name: string; id: string; fingerprint: string }
+interface PeerView { id: string; name: string; fingerprint: string; addresses: string[]; enabled: boolean; online: boolean }
+interface NearbyView { fullname: string; name: string; endpoints: string[]; compatible: boolean }
+interface PairingView { stage: PairingStage; code: string | null; addresses: string[]; expiresInSecs: number; request: { name: string; fingerprint: string; address: string } | null; message: string | null }
+interface ActivityView { summary: string; detail: string | null; success: boolean; atMs: number }
+interface TransferView { id: string; peerId: string; peerName: string; direction: 'send' | 'receive'; phase: 'preparing' | 'transferring' | 'finalizing'; bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number }
+interface ProgressSummary { percent: number | null; bytesDone: number; bytesTotal: number; activeCount: number; preparing: boolean }
+interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; fatalError: string | null }
+type UiCommand = { kind: string; [key: string]: unknown };
+
+let snapshot: AppSnapshot | null = null;
+const ui = { pairingOpen: false, address: '', code: '', error: '', quotaValue: '', inboxDir: '' };
+
+function esc(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
+}
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
+function percentText(value: number | null): string { return value === null ? '准备中' : `${value}%`; }
+function transferPercent(t: TransferView): number | null {
+  if (t.phase === 'preparing') return null;
+  if (t.bytesTotal === 0) return t.phase === 'finalizing' ? 99 : 0;
+  return Math.min(99, Math.floor((t.bytesDone * 100) / t.bytesTotal));
+}
+function icon(name: string, size = 20): string {
+  const paths: Record<string, string> = {
+    shield: '<path d="M12 3 5 6v5c0 4.5 2.8 8.3 7 10 4.2-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    pause: '<path d="M9 5v14M15 5v14"/>',
+    play: '<path d="m8 5 11 7-11 7V5Z"/>',
+    arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
+    laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.5a7 7 0 0 0 .1-1Z"/>',
+  };
+  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] ?? ''}</svg>`;
+}
+
+function statusInfo(s: AppSnapshot): { label: string; tone: string } {
+  if (s.paused) return { label: '已暂停', tone: 'warn' };
+  if (s.progress.activeCount > 0) return { label: s.progress.percent === null ? '正在准备文件' : `文件传输 ${s.progress.percent}%`, tone: 'busy' };
+  const online = s.peers.filter((p) => p.online && p.enabled).length;
+  if (online > 0) return { label: `已连接 ${online} 台设备`, tone: 'ok' };
+  if (s.peers.length > 0) return { label: '等待设备上线', tone: 'idle' };
+  return { label: '尚未配对', tone: 'idle' };
+}
+
+async function sendCommand(command: UiCommand): Promise<void> {
+  ui.error = '';
+  try {
+    await invoke('runtime_command', { command });
+  } catch (error) {
+    ui.error = typeof error === 'string' ? error : String(error);
+    render();
+  }
+}
+
+function snapshotMarkup(s: AppSnapshot): string {
+  const status = statusInfo(s);
+  const onlinePeers = s.peers.filter((p) => p.online && p.enabled).length;
+  const peerMarkup = s.peers.length === 0
+    ? `<div class="empty-state"><div class="empty-orb">${icon('laptop', 28)}</div><h3>还没有配对设备</h3><p>在另一台 Mac 或 Windows 上安装 LanClip，然后输入一次性配对码。文本和文件只在这两台设备之间直接传输。</p><button class="btn btn-primary" data-action="show-add">${icon('plus', 17)} 添加第一台设备</button></div>`
+    : s.peers.map((peer) => `
+      <article class="peer-row ${peer.online ? 'is-online' : ''} ${peer.enabled ? '' : 'is-disabled'}">
+        <div class="peer-avatar">${esc(peer.name.slice(0, 1).toUpperCase() || 'L')}<span class="presence ${peer.online ? 'online' : ''}"></span></div>
+        <div class="peer-info">
+          <div class="peer-title"><strong>${esc(peer.name)}</strong><span class="mini-pill ${peer.online ? 'ok' : ''} ${peer.enabled ? '' : 'muted'}">${peer.enabled ? (peer.online ? '在线' : '离线') : '已停用'}</span></div>
+          <div class="peer-meta">指纹 ${esc(peer.fingerprint)}${peer.addresses[0] ? ` · ${esc(peer.addresses[0])}` : ''}</div>
+        </div>
+        <div class="peer-actions">
+          ${peer.online && peer.enabled ? `<button class="btn btn-small" data-action="send-peer" data-peer="${esc(peer.id)}">${icon('arrowUp', 15)} 发送当前</button>` : ''}
+          <button class="switch ${peer.enabled ? 'on' : ''}" role="switch" aria-label="允许与 ${esc(peer.name)} 同步" aria-checked="${peer.enabled}" data-action="toggle-peer" data-peer="${esc(peer.id)}" data-enabled="${peer.enabled}"><span></span></button>
+          <button class="btn btn-small btn-quiet" data-action="unpair" data-peer="${esc(peer.id)}">解除</button>
+        </div>
+      </article>`).join('');
+
+  const transferMarkup = s.transfers.length === 0
+    ? `<div class="quiet-state"><div class="quiet-icon">${icon('arrowUp', 22)}${icon('arrowDown', 22)}</div><div><strong>传输是即时的</strong><p>发送文件时，这里和系统托盘会显示经过校验的传输进度。文本和文件都不会进入历史记录。</p></div></div>`
+    : s.transfers.map((t) => {
+      const pct = transferPercent(t);
+      const direction = t.direction === 'send' ? '发送到' : '接收自';
+      return `<article class="transfer-row">
+        <div class="transfer-head"><div class="transfer-name"><span class="direction-dot ${t.direction}">${icon(t.direction === 'send' ? 'arrowUp' : 'arrowDown', 14)}</span><strong>${t.phase === 'preparing' ? '准备' : t.phase === 'finalizing' ? '正在完成' : '正在'}${direction} ${esc(t.peerName)}</strong></div><span class="transfer-percent">${pct === null ? '准备中' : `${pct}%`}</span></div>
+        <div class="progress-track"><div class="progress-fill ${pct === null ? 'indeterminate' : ''}" style="width:${pct === null ? 35 : Math.max(2, pct)}%"></div></div>
+        <div class="transfer-foot"><span>${formatBytes(t.bytesDone)} / ${formatBytes(t.bytesTotal)}</span><span>${t.filesDone} / ${t.filesTotal} 个文件</span><button class="btn btn-small btn-quiet" data-action="cancel-transfer" data-transfer="${esc(t.id)}">取消</button></div>
+      </article>`;
+    }).join('');
+
+  const activity = s.activity;
+  const activityMarkup = activity
+    ? `<div class="activity ${activity.success ? 'ok' : 'fail'}"><span class="activity-icon">${icon(activity.success ? 'check' : 'x', 15)}</span><div><strong>${esc(activity.summary)}</strong>${activity.detail ? `<p>${esc(activity.detail)}</p>` : ''}</div><time>${new Date(activity.atMs).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>`
+    : '';
+
+  return `
+    <header class="topbar">
+      <div class="brand"><div class="brand-mark">${icon('copy', 22)}</div><div><div class="brand-name">LanClip</div><div class="brand-sub">局域网剪贴板</div></div></div>
+      <div class="top-actions">
+        <button class="btn ${s.paused ? 'btn-primary' : 'btn-soft'}" data-action="toggle-pause">${icon(s.paused ? 'play' : 'pause', 16)} ${s.paused ? '继续同步' : '暂停同步'}</button>
+        <button class="btn btn-primary" data-action="show-add">${icon('plus', 17)} 添加设备</button>
+      </div>
+    </header>
+    <main>
+      ${ui.error ? `<div class="error-banner" role="alert"><span>${esc(ui.error)}</span><button data-action="dismiss-error" aria-label="关闭提示">${icon('x', 16)}</button></div>` : ''}
+      <section class="hero-card">
+        <div class="hero-main">
+          <div class="eyebrow">这台设备</div>
+          <h1>${esc(s.device.name)}</h1>
+          <p class="hero-desc">配对后，复制的纯文本和文件会直接出现在另一台在线设备上。没有账号，也不经过云端。</p>
+          <div class="device-meta"><span class="mono">ID ${esc(s.device.id.slice(0, 8))}…${esc(s.device.id.slice(-4))}</span><span>指纹 ${esc(s.device.fingerprint)}</span></div>
+          <div class="address-line"><span>本机地址</span>${s.addresses.length > 0 ? s.addresses.map((address) => `<code>${esc(address)}</code>`).join('') : '<span class="muted">未检测到局域网地址</span>'}</div>
+        </div>
+        <div class="status-tile tone-${status.tone}">
+          <div class="status-head"><span class="status-dot"></span>${esc(status.label)}</div>
+          ${s.progress.activeCount > 0 ? `<div class="tile-progress"><div class="progress-track light"><div class="progress-fill ${s.progress.percent === null ? 'indeterminate' : ''}" style="width:${s.progress.percent === null ? 35 : Math.max(2, s.progress.percent)}%"></div></div><div class="tile-meta">${formatBytes(s.progress.bytesDone)} / ${formatBytes(s.progress.bytesTotal)} · ${s.progress.activeCount} 个传输</div></div>` : ''}
+          <div class="status-foot">${s.paused ? '<span>已暂停自动收发</span>' : onlinePeers > 0 ? `<span>${onlinePeers} 台在线，自动同步已开启</span>` : s.peers.length > 0 ? '<span>对方上线后会自动连接</span>' : '<span>配对后即可开始</span>'}</div>
+        </div>
+      </section>
+
+      <div class="grid-two">
+        <section class="card">
+          <div class="card-head"><div><div class="eyebrow">信任设备</div><h2>设备</h2></div><span class="count-badge">${s.peers.length}</span></div>
+          <div class="peer-list">${peerMarkup}</div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div><div class="eyebrow">文件</div><h2>传输</h2></div>${s.progress.activeCount > 0 ? `<span class="count-badge accent">${s.progress.activeCount}</span>` : ''}</div>
+          <div class="transfer-list">${transferMarkup}</div>
+          ${activityMarkup}
+        </section>
+      </div>
+
+      <section class="card settings-card">
+        <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与启动</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
+        <div class="settings-grid">
+          <div class="setting"><div><strong>接收文件</strong><p>已用 ${formatBytes(s.inboxUsedBytes)}，配额 ${formatBytes(s.inboxQuotaBytes)}。文件不会自动删除；清理后旧剪贴板引用会失效。</p><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small" data-action="set-inbox">应用</button></div></div></div>
+          <div class="quota-control"><label for="quota-gb">配额 (GiB)</label><div class="inline-control"><input id="quota-gb" data-field="quotaValue" type="number" min="0.25" max="10240" step="1" value="${ui.quotaValue || Math.round(s.inboxQuotaBytes / 1024 ** 3)}" /><button class="btn btn-small" data-action="set-quota">应用</button></div></div>
+          <div class="setting horizontal"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
+          <div class="setting horizontal"><div><strong>局域网发现</strong><p>${s.mdnsAvailable ? 'mDNS 已启用；即使发现不可用，也可以输入对方的 IP:端口。' : 'mDNS 不可用。请在添加设备时手动输入对方的 IP:端口。'}</p></div><span class="mini-pill ${s.mdnsAvailable ? 'ok' : 'warn'}">${s.mdnsAvailable ? '可用' : '不可用'}</span></div>
+        </div>
+      </section>
+      <footer class="footnote">${icon('shield', 15)} 传输使用双方配对的密钥加密。暂停会立即取消正在进行的文件传输。</footer>
+    </main>
+  `;
+}
+
+function nearbyMarkup(s: AppSnapshot): string {
+  const items = s.nearby.filter((item) => item.compatible);
+  if (items.length === 0) return `<p class="hint">没有发现附近设备。确认两台设备在同一局域网，并允许 LanClip 访问本地网络；也可以手动输入上方显示的地址。</p>`;
+  return items.map((item) => `<button class="nearby-item" data-action="use-nearby" data-endpoint="${esc(item.endpoints[0] ?? '')}"><span class="nearby-icon">${icon('laptop', 18)}</span><span class="nearby-text"><strong>${esc(item.name)}</strong><small>${item.endpoints.map(esc).join(' · ') || '没有可用地址'}</small></span><span class="use-label">使用</span></button>`).join('');
+}
+
+function modalMarkup(s: AppSnapshot): string {
+  const pairing = s.pairing;
+  let inner = '';
+  if (pairing) {
+    if (pairing.stage === 'offering') {
+      inner = `<div class="modal-icon">${icon('shield', 26)}</div><h2>在另一台设备输入配对码</h2><p class="modal-lead">打开另一台设备的 LanClip，选择“添加设备”，然后输入这组一次性配对码。配对码两分钟内有效。</p><div class="pair-code" aria-label="配对码">${esc(pairing.code)}</div><div class="countdown">${icon('clock', 14)} ${pairing.expiresInSecs} 秒后失效</div><div class="offer-addresses"><span>或手动输入本机地址</span>${pairing.addresses.map((address) => `<code>${esc(address)}</code>`).join('') || '<em>未检测到局域网地址</em>'}</div><div class="modal-actions"><button class="btn btn-soft" data-action="close-modal">取消配对</button></div>`;
+    } else if (pairing.stage === 'approval' && pairing.request) {
+      inner = `<div class="modal-icon">${icon('shield', 26)}</div><h2>允许这台设备配对？</h2><p class="modal-lead"><strong>${esc(pairing.request.name)}</strong> 已输入正确的配对码，请求与这台设备建立加密连接。</p><div class="request-card"><div class="request-avatar">${esc(pairing.request.name.slice(0, 1).toUpperCase())}</div><div><strong>${esc(pairing.request.name)}</strong><div class="mono">指纹 ${esc(pairing.request.fingerprint)}</div><div class="mono">${esc(pairing.request.address)}</div></div></div><p class="hint">只有在另一台设备上亲自输入了你的配对码，它才会出现在这里。${pairing.expiresInSecs} 秒后过期。</p><div class="modal-actions"><button class="btn btn-soft" data-action="respond-pairing" data-accept="false">拒绝</button><button class="btn btn-primary" data-action="respond-pairing" data-accept="true">${icon('check', 16)} 允许配对</button></div>`;
+    } else if (pairing.stage === 'waiting') {
+      inner = `<div class="modal-icon"><span class="spinner"></span></div><h2>等待配对完成</h2><p class="modal-lead">${esc(pairing.message ?? '等待对方确认…')}</p><div class="countdown">${icon('clock', 14)} 最多等待 ${pairing.expiresInSecs} 秒</div><div class="modal-actions"><button class="btn btn-soft" data-action="close-modal">取消</button></div>`;
+    } else {
+      inner = `<div class="modal-icon danger">${icon('x', 26)}</div><h2>配对未完成</h2><p class="modal-lead">${esc(pairing.message ?? '发生未知错误')}</p><div class="modal-actions"><button class="btn btn-primary" data-action="close-modal">关闭</button></div>`;
+    }
+  } else {
+    inner = `<div class="modal-head"><div><div class="eyebrow">建立信任</div><h2>添加设备</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon('x', 20)}</button></div><p class="modal-lead">选择一种方式输入一次性配对码。配对后，两台设备会记住彼此的加密身份。</p><button class="btn btn-primary btn-block" data-action="begin-pairing">${icon('shield', 17)} 在这台设备上显示配对码</button><div class="or-line"><span>或者输入对方设备显示的配对码</span></div><div class="form-grid"><div class="field"><label for="pair-address">对方地址</label><input id="pair-address" data-field="address" value="${esc(ui.address)}" placeholder="例如 192.168.1.23:45873" autocomplete="off" spellcheck="false" /></div><div class="field code-field"><label for="pair-code">配对码</label><input id="pair-code" data-field="code" value="${esc(ui.code)}" placeholder="ABCD-EFGH" maxlength="12" autocomplete="off" spellcheck="false" /></div></div><button class="btn btn-block" data-action="submit-pair">${icon('check', 16)} 连接并配对</button><div class="nearby-section"><div class="nearby-title"><span>附近的 LanClip 设备</span><span class="mini-pill">${s.nearby.length}</span></div>${nearbyMarkup(s)}</div><details class="help-details"><summary>连接不上？</summary><p>先确认两台设备在同一局域网。Windows 首次启动时请允许 LanClip 通过专用网络防火墙；macOS 首次使用时请允许访问本地网络。mDNS 被阻止时，在上方手动输入对方“本机地址”中显示的 IP:端口。配对码两分钟内有效，五次错误后会失效。</p></details>`;
+  }
+  return `<div class="modal-backdrop"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pair-title">${inner}</div></div>`;
+}
+
+function render(): void {
+  const app = document.getElementById('app')!;
+  if (!snapshot) { app.innerHTML = `<div class="loading"><span class="spinner large"></span><p>正在打开 LanClip…</p></div>`; return; }
+  const active = document.activeElement as HTMLInputElement | null;
+  const activeId = active?.id && ['pair-address', 'pair-code', 'quota-gb', 'inbox-path'].includes(active.id) ? active.id : null;
+  const selection = activeId && active ? [active.selectionStart, active.selectionEnd] : null;
+  const modal = (ui.pairingOpen || snapshot.pairing) ? modalMarkup(snapshot) : '';
+  app.innerHTML = `<div class="app-shell">${snapshotMarkup(snapshot)}${modal}</div>`;
+  document.title = `${statusInfo(snapshot).label} · LanClip`;
+  if (activeId) {
+    const element = document.getElementById(activeId) as HTMLInputElement | null;
+    if (element) { element.focus(); if (selection && selection[0] !== null) { try { element.setSelectionRange(selection[0], selection[1] ?? selection[0]); } catch {} } }
+  }
+}
+
+async function refresh(): Promise<void> {
+  try { snapshot = await invoke<AppSnapshot>('get_state'); render(); }
+  catch (error) { const app = document.getElementById('app')!; app.innerHTML = `<div class="loading"><h2>无法读取状态</h2><p>${esc(error)}</p></div>`; }
+}
+
+document.addEventListener('click', async (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-action]');
+  if (!target || !snapshot) return;
+  const action = target.dataset.action;
+  const s = snapshot;
+  if (action === 'dismiss-error') { ui.error = ''; render(); return; }
+  if (action === 'show-add') { ui.pairingOpen = true; ui.error = ''; render(); return; }
+  if (action === 'close-modal') { const hadPairing = !!s.pairing; ui.pairingOpen = false; if (hadPairing) { await sendCommand({ kind: 'cancel_pairing' }); } else render(); return; }
+  if (action === 'begin-pairing') { ui.pairingOpen = true; await sendCommand({ kind: 'begin_pairing' }); return; }
+  if (action === 'submit-pair') {
+    const address = ui.address.trim(); const code = ui.code.trim();
+    if (!address || !code) { ui.error = '请输入对方地址和配对码'; render(); return; }
+    ui.pairingOpen = true; await sendCommand({ kind: 'submit_pairing', address, code }); return;
+  }
+  if (action === 'use-nearby') { ui.address = target.dataset.endpoint ?? ''; ui.pairingOpen = true; render(); document.getElementById('pair-code')?.focus(); return; }
+  if (action === 'respond-pairing') { const accept = target.dataset.accept === 'true'; if (!accept) ui.pairingOpen = false; await sendCommand({ kind: 'respond_pairing', accept }); return; }
+  if (action === 'toggle-pause') { await sendCommand({ kind: 'set_paused', paused: !s.paused }); return; }
+  if (action === 'toggle-peer') { await sendCommand({ kind: 'set_peer_enabled', peer: target.dataset.peer ?? '', enabled: target.dataset.enabled !== 'true' }); return; }
+  if (action === 'unpair') { const peer = s.peers.find((p) => p.id === target.dataset.peer); if (!window.confirm(`解除与“${peer?.name ?? '这台设备'}”的配对？\n\n对方之后无法再与这台设备交换剪贴板或文件。`)) return; await sendCommand({ kind: 'unpair', peer: target.dataset.peer ?? '' }); return; }
+  if (action === 'send-peer') { await sendCommand({ kind: 'send_current', peer: target.dataset.peer ?? '' }); return; }
+  if (action === 'cancel-transfer') { await sendCommand({ kind: 'cancel_transfer', id: target.dataset.transfer ?? '' }); return; }
+  if (action === 'open-inbox') { await sendCommand({ kind: 'open_inbox' }); return; }
+  if (action === 'toggle-autostart') { await sendCommand({ kind: 'set_autostart', enabled: !s.autostart }); return; }
+  if (action === 'set-inbox') {
+    const raw = (ui.inboxDir || (document.getElementById('inbox-path') as HTMLInputElement | null)?.value || '').trim();
+    if (!raw) { ui.error = '请输入收件箱的绝对路径'; render(); return; }
+    await sendCommand({ kind: 'set_inbox_dir', dir: raw }); ui.inboxDir = ''; return;
+  }
+  if (action === 'set-quota') {
+    const raw = ui.quotaValue || (document.getElementById('quota-gb') as HTMLInputElement | null)?.value || '';
+    const gb = Number(raw);
+    if (!Number.isFinite(gb) || gb < 0.25) { ui.error = '配额至少为 0.25 GiB（256 MiB）'; render(); return; }
+    await sendCommand({ kind: 'set_quota', bytes: Math.round(gb * 1024 ** 3) }); return;
+  }
+});
+
+document.addEventListener('input', (event) => {
+  const input = event.target as HTMLInputElement;
+  const field = input.dataset.field;
+  if (field === 'address') ui.address = input.value;
+  else if (field === 'code') ui.code = input.value.toUpperCase();
+  else if (field === 'quotaValue') ui.quotaValue = input.value;
+  else if (field === 'inboxDir') ui.inboxDir = input.value;
+  if (field === 'code') { const start = input.selectionStart; input.value = ui.code; try { input.setSelectionRange(start, start); } catch {} }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+  const input = event.target as HTMLInputElement | null;
+  if (input && ['pair-address', 'pair-code'].includes(input.id ?? '')) { event.preventDefault(); document.querySelector<HTMLElement>('[data-action="submit-pair"]')?.click(); }
+});
+
+async function boot(): Promise<void> {
+  render();
+  await refresh();
+  await listen<AppSnapshot>('lanclip-state', (event) => {
+    const previous = snapshot?.pairing?.stage ?? null;
+    const next = event.payload;
+    if (ui.pairingOpen && previous !== null && next.pairing === null && next.activity?.success && next.activity.summary.startsWith('已与')) ui.pairingOpen = false;
+    snapshot = next;
+    render();
+  });
+}
+
+boot().catch((error) => { const app = document.getElementById('app'); if (app) app.textContent = `LanClip 启动失败：${error}`; });

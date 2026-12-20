@@ -1,0 +1,102 @@
+use lanclip_core::{
+    model::PairRequestInfo,
+    progress::{ProgressSummary, TransferView},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    pub name: String,
+    pub id: String,
+    pub fingerprint: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerView {
+    pub id: String,
+    pub name: String,
+    pub fingerprint: String,
+    pub addresses: Vec<String>,
+    pub enabled: bool,
+    pub online: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearbyView {
+    pub fullname: String,
+    pub name: String,
+    pub endpoints: Vec<String>,
+    pub compatible: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PairingStage {
+    Offering,
+    Waiting,
+    Approval,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingView {
+    pub stage: PairingStage,
+    pub code: Option<String>,
+    pub addresses: Vec<String>,
+    pub expires_in_secs: u64,
+    pub request: Option<PairRequestInfo>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityView {
+    pub summary: String,
+    pub detail: Option<String>,
+    pub success: bool,
+    pub at_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSnapshot {
+    pub device: DeviceView,
+    pub paused: bool,
+    pub autostart: bool,
+    pub inbox_dir: String,
+    pub inbox_used_bytes: u64,
+    pub inbox_quota_bytes: u64,
+    pub addresses: Vec<String>,
+    pub port: u16,
+    pub mdns_available: bool,
+    pub peers: Vec<PeerView>,
+    pub nearby: Vec<NearbyView>,
+    pub transfers: Vec<TransferView>,
+    pub progress: ProgressSummary,
+    pub pairing: Option<PairingView>,
+    pub activity: Option<ActivityView>,
+    pub fatal_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UiCommand {
+    GetState,
+    BeginPairing,
+    CancelPairing,
+    SubmitPairing { address: String, code: String },
+    RespondPairing { accept: bool },
+    SetPaused { paused: bool },
+    SetPeerEnabled { peer: String, enabled: bool },
+    Unpair { peer: String },
+    SendCurrent { peer: String },
+    CancelTransfer { id: String },
+    SetAutostart { enabled: bool },
+    SetQuota { bytes: u64 },
+    SetInboxDir { dir: String },
+    OpenInbox,
+}
