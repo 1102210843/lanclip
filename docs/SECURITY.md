@@ -27,7 +27,7 @@ macOS 检查 `org.nspasteboard.ConcealedType`、`org.nspasteboard.TransientType`
 ## 启动自检
 
 - 网络自检只读取本机接口、TCP 端口和 mDNS 服务状态；Windows 额外运行一段无管理员权限的 PowerShell 查询防火墙和网络配置文件，不修改规则、不自动提权。
-- 系统授权提示由绑定监听端口和启动 mDNS 自然触发，应用不会绕过被拒绝的权限；用户需通过“打开网络设置”手动重新允许。
+- 系统授权提示由绑定监听端口、启动 mDNS 以及 macOS 的 `Network.framework` NWBrowser 触发，应用不会绕过被拒绝的权限；用户需通过“打开网络设置”手动重新允许。NWBrowser 只浏览 LanClip 自己的 `_lanclip._tcp` 服务，不发送业务数据。
 
 ## 本地数据
 

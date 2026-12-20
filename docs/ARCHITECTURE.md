@@ -29,7 +29,8 @@ ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收�
 ## 启动网络自检
 
 - actor 启动后约 30 秒一次、首次立即在阻塞线程运行 `platform::network::inspect`，把结果作为 `NetworkChecked` 事件送回。`NetworkCheckView` 汇总本机非虚拟 IPv4 接口、TCP 端口（默认或临时端口）、mDNS 服务状态，以及 macOS 本地网络权限提示 / Windows 防火墙和网络配置文件状态。结果和 UI 只是观察值，不修改系统网络配置。
-- 应用正常启动时就绑定 TCP 监听并启动 mDNS（注册 + 浏览）。这两步会由操作系统自动弹一次本地网络 / 防火墙授权；macOS 没有公开 API 查询本地网络权限的当前值，因此界面把“已启动服务”和“权限提示：请确认允许”分开显示，不能把 mDNS 启动成功当作已授权。Windows 通过 PowerShell 读取 `Get-NetFirewallProfile` / `Get-NetConnectionProfile`，脚本失败时显示未知并给出指引。
+- 应用启动时绑定 TCP 监听并启动 mDNS（注册 + 浏览）；Windows 的监听会自然触发防火墙授权。macOS 上仅靠 BSD/mDNS 套接字没有可靠触发本地网络 TCC 提示，因此直接链接 `Network.framework` 的 C API：`crates/platform/src/local_network.m`（由 `build.rs` 用 clang 编译并在主二进制内链接）启动一个浏览 `_lanclip._tcp` 的 `NWBrowser`。该原生接口会触发系统“本地网络”授权提示；`ready` 视为已授权，`failed` 或带错误的 `waiting` 视为未授权/网络不可用，启动阶段显示待授权。状态经过原子变量在每次 tick 读取并刷新 UI。
+- Windows 通过 PowerShell 读取 `Get-NetFirewallProfile` / `Get-NetConnectionProfile`，脚本失败时显示未知并给出指引；该查询不需要管理员权限，也不会改防火墙规则或自动提权。macOS 浏览器权限状态只表示与自身 `_lanclip._tcp` 浏览相关的 TCC 授权结果；更换系统权限后点“重新检查”会重新启动 NWBrowser。
 - 自检只验证本机条件，不能从一台设备验证另一台是否同网段、路由器是否开启 AP 隔离。曾拒绝权限不会自动重新弹窗；提供“打开网络设置”（macOS 本地网络隐私面板 / Windows 安全中心防火墙页）和“重新检查”。
 
 ## 会话

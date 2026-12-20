@@ -223,3 +223,43 @@ mod tests {
         assert!(is_usable_lan_ipv4(Ipv4Addr::new(192, 168, 1, 20)));
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalNetworkPermission {
+    NotApplicable,
+    Requesting,
+    Allowed,
+    DeniedOrUnavailable,
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn lanclip_request_local_network_permission();
+    fn lanclip_local_network_permission_status() -> i32;
+}
+
+/// Triggers the macOS Local Network privacy prompt with a Network.framework NWBrowser.
+/// Raw BSD sockets used by the mDNS implementation do not reliably trigger the TCC prompt.
+pub fn request_local_network_permission() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        lanclip_request_local_network_permission();
+    }
+}
+
+/// macOS only. A waiting/failed NWBrowser state is reported as denied or unavailable.
+#[allow(clippy::needless_return)]
+pub fn local_network_permission_status() -> LocalNetworkPermission {
+    #[cfg(target_os = "macos")]
+    {
+        return match unsafe { lanclip_local_network_permission_status() } {
+            1 => LocalNetworkPermission::Allowed,
+            2 => LocalNetworkPermission::DeniedOrUnavailable,
+            _ => LocalNetworkPermission::Requesting,
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        LocalNetworkPermission::NotApplicable
+    }
+}

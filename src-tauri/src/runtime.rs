@@ -10,7 +10,7 @@ use lanclip_platform::{
     config::{self, AppConfig},
     discovery::{self, DiscoveredService, Discovery, DiscoveryEvent},
     net::{self, Prelude},
-    network::{self, NetworkReport},
+    network::{self, LocalNetworkPermission, NetworkReport},
     pairing::{self, PairOutcome},
     secrets::SecretStore,
     session::{self, EstablishedSession},
@@ -259,6 +259,7 @@ struct Runtime {
     network_check_inflight: bool,
     last_network_check_at: Instant,
     network_checked_at_ms: Option<u64>,
+    local_network_permission: LocalNetworkPermission,
     last_published: Option<String>,
     dirty: bool,
 }
@@ -349,6 +350,8 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         }
     }
     let (listeners, port) = bind_listeners()?;
+    network::request_local_network_permission();
+    let local_network_permission = network::local_network_permission_status();
     let addresses = discovery::local_endpoints(port);
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     let (events, rx) = mpsc::unbounded_channel();
@@ -409,6 +412,7 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
         network_check_inflight: false,
         last_network_check_at,
         network_checked_at_ms: None,
+        local_network_permission,
         last_published: None,
         dirty: true,
     };
@@ -579,9 +583,16 @@ impl Runtime {
                 detail: firewall.summary.clone(),
             });
         } else if cfg!(target_os = "macos") {
+            let (status, detail) = match self.local_network_permission {
+                LocalNetworkPermission::Allowed => ("ok", "本地网络访问已获授权，系统允许 LanClip 浏览附近设备。"),
+                LocalNetworkPermission::DeniedOrUnavailable => ("warn", "未获得本地网络权限，或当前网络不可用。请点“打开网络设置”→ 隐私与安全性 → 本地网络，允许 LanClip，然后点“重新检查”。"),
+                LocalNetworkPermission::Requesting | LocalNetworkPermission::NotApplicable => ("info", "已通过系统网络接口自动发起本地网络授权请求，请在弹窗中点击“允许”。如果没有弹窗且发现不到设备，请从系统设置中手动允许 LanClip。"),
+            };
             items.push(NetworkCheckItem {
-                id: "permission".into(), label: "本地网络权限".into(), status: "info".into(),
-                detail: "应用启动时会自动触发本地网络授权提示。如果曾经拒绝，请打开系统设置 → 隐私与安全性 → 本地网络，允许 LanClip 访问。".into(),
+                id: "permission".into(),
+                label: "本地网络权限".into(),
+                status: status.into(),
+                detail: detail.into(),
             });
         } else {
             items.push(NetworkCheckItem {
@@ -792,6 +803,11 @@ impl Runtime {
         if self.last_cleanup_at.elapsed() >= Duration::from_secs(60) {
             self.last_cleanup_at = Instant::now();
             self.cleanup_inbox(0, false).await;
+        }
+        let permission = network::local_network_permission_status();
+        if permission != self.local_network_permission {
+            self.local_network_permission = permission;
+            self.dirty = true;
         }
         if !self.network_check_inflight
             && self.last_network_check_at.elapsed() >= Duration::from_secs(30)
@@ -1807,6 +1823,7 @@ impl Runtime {
                 Ok(())
             }
             UiCommand::RecheckNetwork => {
+                network::request_local_network_permission();
                 if !self.network_check_inflight {
                     self.network_report = None;
                     self.network_check_inflight = false;
