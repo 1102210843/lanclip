@@ -1,6 +1,6 @@
 # 测试与验证状态
 
-最后更新：2026-12-20（macOS arm64，Rust 1.94.1，Node 24，pnpm 11）。
+最后更新：2026-12-21（macOS arm64，Rust 1.94.1，Node 24，pnpm 11）。
 
 ## 已执行并通过
 
@@ -16,6 +16,7 @@
 | `cargo check -p lanclip-platform --target x86_64-pc-windows-msvc` | 通过：Windows 剪贴板 / 平台适配编译检查（未链接、未运行） |
 | UDP 广播手动探针 | 通过：`BroadcastDiscovery` 监听并收到本地注入的公告，事件含对端名称、来源 IP:端口与 `Broadcast` 来源标记 |
 | `tauri build --debug --bundles app` | 成功生成 `LanClip.app`（本地 debug 产物） |
+| GitHub Actions `build-installers` 手动运行（run 50791094981） | 通过：macOS arm64 / x64 和 Windows x64 三个构建 job 成功；下载 artifacts 确认包含两个 DMG、NSIS setup.exe 和 MSI |
 
 自动测试覆盖：
 
