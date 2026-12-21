@@ -46,8 +46,25 @@ cd ../src-tauri
 
 开发时先在一个终端运行 `cd ui && pnpm dev`，另一个终端运行 `cd src-tauri && cargo run`（debug 构建使用 `http://127.0.0.1:5173`）。也可以从 `src-tauri` 运行 `../ui/node_modules/.bin/tauri dev`。
 
-本仓库不提交构建产物，不包含签名密钥，也不会自动发布。
+本仓库不提交构建产物，不包含签名密钥；普通提交不会发布安装包，只有手动触发构建或推送 `v*` 标签才构建候选 Release。
 
+
+### GitHub Actions 安装包
+
+`.github/workflows/build-installers.yml` 在两种情况下运行：
+
+- 在 GitHub 的 **Actions → build-installers → Run workflow** 手动触发。解压对应 run 的 artifacts 即可下载安装包。
+- 推送 `v*` 标签（例如 `git tag v0.1.0 && git push origin v0.1.0`）。除 artifacts 外，还会创建 GitHub Release 并附带 `SHA256SUMS.txt`。
+
+构建矩阵：
+
+- `macos-arm64`：Apple Silicon DMG（`macos-15`）
+- `macos-x64`：Intel Mac DMG（`macos-15-intel`）
+- `windows-x64`：Windows NSIS `setup.exe` 和 MSI 安装包（`windows-latest`）
+
+`ci.yml` 仍负责普通 push / PR 的格式、Lint、测试和 UI 检查。安装包工作流不会上传到普通 main push。
+
+当前 GitHub 构建没有配置 Apple Developer ID / Windows 代码签名证书，因此产物是**未签名、未公证**的候选包，macOS Gatekeeper 和 Windows SmartScreen 可能显示未知开发者提示。需要在仓库 Secrets 中接入证书后再补签名与公证步骤。
 
 ### macOS 签名与钥匙串提示
 
