@@ -129,6 +129,7 @@ pub struct AppSnapshot {
     pub pairing: Option<PairingView>,
     pub activity: Option<ActivityView>,
     pub clipboard_history: Vec<ClipboardHistoryView>,
+    pub language: String,
     pub network_check: NetworkCheckView,
     pub fatal_error: Option<String>,
 }
@@ -155,4 +156,5 @@ pub enum UiCommand {
     OpenInbox,
     UseClipboardEntry { id: u64 },
     ClearClipboardHistory,
+    SetLanguage { language: String },
 }

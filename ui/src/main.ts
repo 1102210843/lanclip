@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import './style.css';
+import { isEnglish, localizeDom, setLanguage, translate } from './i18n';
 
 type PairingStage = 'offering' | 'waiting' | 'approval' | 'failed';
 interface DeviceView { name: string; id: string; fingerprint: string }
@@ -14,7 +15,7 @@ interface NetworkCheckView { status: 'checking' | 'ready' | 'attention'; summary
 interface TransferView { id: string; peerId: string; peerName: string; direction: 'send' | 'receive'; phase: 'preparing' | 'transferring' | 'finalizing'; bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number }
 interface ProgressSummary { percent: number | null; bytesDone: number; bytesTotal: number; activeCount: number; preparing: boolean }
 interface ClipboardHistoryView { id: number; kind: 'text' | 'files'; preview: string; source: string; atMs: number; isCurrent: boolean; available: boolean }
-interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; clipboardHistory: ClipboardHistoryView[]; networkCheck: NetworkCheckView; fatalError: string | null }
+interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; clipboardHistory: ClipboardHistoryView[]; networkCheck: NetworkCheckView; language: string; fatalError: string | null }
 type UiCommand = { kind: string; [key: string]: unknown };
 
 type TabId = 'devices' | 'clipboard' | 'transfers' | 'settings';
@@ -228,7 +229,9 @@ function snapshotMarkup(s: AppSnapshot): string {
             <p class="settings-help">${s.retentionDays === 0 ? '已关闭按天清理，但仍按配额清理。' : `接收批次默认保留 ${s.retentionDays} 天。`}到期，或用掉配额 90% 时，自动删除最旧且未被当前剪贴板引用的批次直到约 80%；正在发送的源文件不会删除。手动删除或更换保存位置后，旧剪贴板引用会失效。</p>
           </div>
           <div class="settings-panel general-panel">
-            <h3>启动与恢复</h3>
+            <h3>偏好设置</h3>
+            <div class="setting-row"><div><strong>界面语言</strong><p>切换界面和托盘语言，立即生效。</p></div><select id="language-select" class="language-select" aria-label="界面语言"><option value="zh" ${s.language !== 'en' ? 'selected' : ''}>简体中文</option><option value="en" ${s.language === 'en' ? 'selected' : ''}>English</option></select></div>
+            <div class="settings-divider"></div>
             <div class="setting-row"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
             <div class="settings-divider"></div>
             <p class="settings-help small">关闭窗口只会隐藏到托盘。点击 macOS Dock 图标、托盘菜单中的“打开 LanClip”，或重新启动应用，都可以恢复窗口。</p>
@@ -308,7 +311,9 @@ function render(): void {
   const selection = activeId && active ? [active.selectionStart, active.selectionEnd] : null;
   const modal = (ui.pairingOpen || snapshot.pairing) ? modalMarkup(snapshot) : '';
   app.innerHTML = `<div class="app-shell">${snapshotMarkup(snapshot)}${modal}</div>`;
-  document.title = `${statusInfo(snapshot).label} · LanClip`;
+  setLanguage(snapshot.language);
+  localizeDom(app);
+  document.title = `${translate(statusInfo(snapshot).label)} · LanClip`;
   if (activeId) {
     const element = document.getElementById(activeId) as HTMLInputElement | null;
     if (element) { element.focus(); if (selection && selection[0] !== null) { try { element.setSelectionRange(selection[0], selection[1] ?? selection[0]); } catch {} } }
@@ -328,20 +333,20 @@ document.addEventListener('click', async (event) => {
   if (action === 'dismiss-error') { ui.error = ''; render(); return; }
   if (action === 'switch-tab') { switchTab(target.dataset.tab ?? ''); return; }
   if (action === 'use-clipboard-entry') { await sendCommand({ kind: 'use_clipboard_entry', id: Number(target.dataset.id) }); return; }
-  if (action === 'clear-clipboard-history') { if (!window.confirm('清空剪贴板列表？\n\n只清空列表，不改动当前系统剪贴板。')) return; await sendCommand({ kind: 'clear_clipboard_history' }); return; }
+  if (action === 'clear-clipboard-history') { if (!window.confirm(translate('清空剪贴板列表？\n\n只清空列表，不改动当前系统剪贴板。'))) return; await sendCommand({ kind: 'clear_clipboard_history' }); return; }
   if (action === 'show-add') { ui.pairingOpen = true; ui.error = ''; render(); return; }
   if (action === 'close-modal') { const hadPairing = !!s.pairing; ui.pairingOpen = false; if (hadPairing) { await sendCommand({ kind: 'cancel_pairing' }); } else render(); return; }
   if (action === 'begin-pairing') { ui.pairingOpen = true; await sendCommand({ kind: 'begin_pairing' }); return; }
   if (action === 'submit-pair') {
     const address = ui.address.trim(); const code = ui.code.trim();
-    if (!address || !code) { ui.error = '请输入对方地址和配对码'; render(); return; }
+    if (!address || !code) { ui.error = translate('请输入对方地址和配对码'); render(); return; }
     ui.pairingOpen = true; await sendCommand({ kind: 'submit_pairing', address, code }); return;
   }
   if (action === 'use-nearby') { ui.address = target.dataset.endpoint ?? ''; ui.pairingOpen = true; render(); document.getElementById('pair-code')?.focus(); return; }
   if (action === 'respond-pairing') { const accept = target.dataset.accept === 'true'; if (!accept) ui.pairingOpen = false; await sendCommand({ kind: 'respond_pairing', accept }); return; }
   if (action === 'toggle-pause') { await sendCommand({ kind: 'set_paused', paused: !s.paused }); return; }
   if (action === 'toggle-peer') { await sendCommand({ kind: 'set_peer_enabled', peer: target.dataset.peer ?? '', enabled: target.dataset.enabled !== 'true' }); return; }
-  if (action === 'unpair') { const peer = s.peers.find((p) => p.id === target.dataset.peer); if (!window.confirm(`解除与“${peer?.name ?? '这台设备'}”的配对？\n\n对方之后无法再与这台设备交换剪贴板或文件。`)) return; await sendCommand({ kind: 'unpair', peer: target.dataset.peer ?? '' }); return; }
+  if (action === 'unpair') { const peer = s.peers.find((p) => p.id === target.dataset.peer); const prompt = isEnglish() ? `Unpair from “${peer?.name ?? 'this device'}”?\n\nThat device will no longer be able to exchange clipboard content or files with this device.` : `解除与“${peer?.name ?? '这台设备'}”的配对？\n\n对方之后无法再与这台设备交换剪贴板或文件。`; if (!window.confirm(prompt)) return; await sendCommand({ kind: 'unpair', peer: target.dataset.peer ?? '' }); return; }
   if (action === 'send-peer') { await sendCommand({ kind: 'send_current', peer: target.dataset.peer ?? '' }); return; }
   if (action === 'cancel-transfer') { await sendCommand({ kind: 'cancel_transfer', id: target.dataset.transfer ?? '' }); return; }
   if (action === 'open-inbox') { await sendCommand({ kind: 'open_inbox' }); return; }
@@ -351,26 +356,26 @@ document.addEventListener('click', async (event) => {
   if (action === 'open-network-settings') { await sendCommand({ kind: 'open_network_settings' }); return; }
   if (action === 'choose-inbox') {
     try {
-      const selected = await open({ directory: true, multiple: false, title: '选择接收文件的保存位置', defaultPath: s.inboxDir });
+      const selected = await open({ directory: true, multiple: false, title: translate('选择接收文件的保存位置'), defaultPath: s.inboxDir });
       if (typeof selected === 'string') {
         ui.inboxDir = '';
         await sendCommand({ kind: 'set_inbox_dir', dir: selected });
       }
     } catch (error) {
-      ui.error = `无法打开文件夹选择器：${String(error)}`;
+      ui.error = translate(`无法打开文件夹选择器：${String(error)}`);
       render();
     }
     return;
   }
   if (action === 'set-inbox') {
     const raw = (ui.inboxDir || (document.getElementById('inbox-path') as HTMLInputElement | null)?.value || '').trim();
-    if (!raw) { ui.error = '请输入收件箱的绝对路径'; render(); return; }
+    if (!raw) { ui.error = translate('请输入收件箱的绝对路径'); render(); return; }
     await sendCommand({ kind: 'set_inbox_dir', dir: raw }); ui.inboxDir = ''; return;
   }
   if (action === 'set-quota') {
     const raw = ui.quotaValue || (document.getElementById('quota-gb') as HTMLInputElement | null)?.value || '';
     const gb = Number(raw);
-    if (!Number.isFinite(gb) || gb < 0.25) { ui.error = '配额至少为 0.25 GiB（256 MiB）'; render(); return; }
+    if (!Number.isFinite(gb) || gb < 0.25) { ui.error = translate('配额至少为 0.25 GiB（256 MiB）'); render(); return; }
     await sendCommand({ kind: 'set_quota', bytes: Math.round(gb * 1024 ** 3) }); return;
   }
 });
@@ -393,9 +398,13 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('change', async (event) => {
   const select = event.target as HTMLSelectElement;
+  if (select.id === 'language-select') {
+    await sendCommand({ kind: 'set_language', language: select.value });
+    return;
+  }
   if (select.id !== 'retention-days') return;
   const days = Number(select.value);
-  if (!Number.isFinite(days) || days < 0 || days > 365) { ui.error = '保留天数无效'; render(); return; }
+  if (!Number.isFinite(days) || days < 0 || days > 365) { ui.error = translate('保留天数无效'); render(); return; }
   await sendCommand({ kind: 'set_retention', days });
 });
 
@@ -420,4 +429,4 @@ async function boot(): Promise<void> {
   });
 }
 
-boot().catch((error) => { const app = document.getElementById('app'); if (app) app.textContent = `LanClip 启动失败：${error}`; });
+boot().catch((error) => { const app = document.getElementById('app'); if (app) app.textContent = translate(`LanClip 启动失败：${error}`); });

@@ -407,6 +407,7 @@ fn initial_snapshot(
         pairing: None,
         activity: None,
         clipboard_history: Vec::new(),
+        language: config::normalize_language(&config.language).to_string(),
         network_check: NetworkCheckView::checking(),
         fatal_error: None,
     }
@@ -796,6 +797,7 @@ impl Runtime {
             pairing: self.pair_view(),
             activity: self.activity.clone(),
             clipboard_history: self.clipboard_history_view(),
+            language: config::normalize_language(&self.config.language).to_string(),
             network_check: self.network_view(),
             fatal_error: None,
         }
@@ -2117,6 +2119,15 @@ impl Runtime {
                 Ok(())
             }
             UiCommand::OpenNetworkSettings => network::open_network_settings(),
+            UiCommand::SetLanguage { language } => {
+                let normalized = config::normalize_language(&language).to_string();
+                if self.config.language != normalized {
+                    self.config.language = normalized;
+                    self.persist_config()?;
+                    self.dirty = true;
+                }
+                Ok(())
+            }
             UiCommand::UseClipboardEntry { id } => self.use_clipboard_history_entry(id).await,
             UiCommand::ClearClipboardHistory => {
                 self.clipboard_history.clear();

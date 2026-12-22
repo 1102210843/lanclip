@@ -68,15 +68,16 @@ fn icon_image(snapshot: &AppSnapshot) -> tauri::image::Image<'static> {
 }
 
 fn mac_title(snapshot: &AppSnapshot) -> Option<String> {
+    let english = snapshot.language == "en";
     if snapshot.paused {
-        return Some("已暂停".into());
+        return Some(if english { "Paused" } else { "已暂停" }.into());
     }
     let summary = &snapshot.progress;
     if summary.active_count == 0 {
         return None;
     }
     let Some(percent) = summary.percent else {
-        return Some("准备中".into());
+        return Some(if english { "Preparing" } else { "准备中" }.into());
     };
     let all_send = snapshot
         .transfers
@@ -97,27 +98,54 @@ fn mac_title(snapshot: &AppSnapshot) -> Option<String> {
 }
 
 fn tooltip(snapshot: &AppSnapshot) -> String {
+    let english = snapshot.language == "en";
     if snapshot.paused {
-        return "LanClip · 自动同步已暂停".into();
+        return if english {
+            "LanClip · Auto-sync paused"
+        } else {
+            "LanClip · 自动同步已暂停"
+        }
+        .into();
     }
     if snapshot.progress.active_count > 0 {
         let summary = &snapshot.progress;
+        let count = summary.active_count;
         if let Some(percent) = summary.percent {
+            if english {
+                let word = if count == 1 { "transfer" } else { "transfers" };
+                return format!(
+                    "LanClip · {count} {word} · {percent}% · {} / {}",
+                    format_bytes(summary.bytes_done),
+                    format_bytes(summary.bytes_total)
+                );
+            }
             return format!(
                 "LanClip · {} 个传输 · {percent}% · {} / {}",
-                summary.active_count,
+                count,
                 format_bytes(summary.bytes_done),
                 format_bytes(summary.bytes_total)
             );
         }
-        return format!(
-            "LanClip · {} 个文件传输准备中",
-            snapshot.progress.active_count
-        );
+        return if english {
+            let word = if count == 1 { "transfer" } else { "transfers" };
+            format!("LanClip · Preparing {count} file {word}")
+        } else {
+            format!(
+                "LanClip · {} 个文件传输准备中",
+                snapshot.progress.active_count
+            )
+        };
     }
     let online = snapshot.peers.iter().filter(|p| p.online).count();
     if online > 0 {
-        format!("LanClip · 已连接 {online} 台设备")
+        if english {
+            let word = if online == 1 { "device" } else { "devices" };
+            format!("LanClip · {online} {word} connected")
+        } else {
+            format!("LanClip · 已连接 {online} 台设备")
+        }
+    } else if english {
+        "LanClip · Waiting to pair or connect".into()
     } else {
         "LanClip · 等待配对或连接".into()
     }
@@ -127,47 +155,96 @@ fn transfer_label(
     snapshot: &AppSnapshot,
     transfer: &lanclip_core::progress::TransferView,
 ) -> String {
+    let english = snapshot.language == "en";
     let direction = match transfer.direction {
-        TransferDirection::Send => "发送给",
-        TransferDirection::Receive => "接收自",
+        TransferDirection::Send => {
+            if english {
+                "Sending to"
+            } else {
+                "发送给"
+            }
+        }
+        TransferDirection::Receive => {
+            if english {
+                "Receiving from"
+            } else {
+                "接收自"
+            }
+        }
     };
+    let preparing = if english { "Preparing" } else { "准备中" };
     let progress = match transfer.phase {
-        TransferPhase::Preparing => "准备中".to_string(),
+        TransferPhase::Preparing => preparing.to_string(),
         _ => match transfer.percent() {
             Some(value) => format!("{value}%"),
-            None => "准备中".into(),
+            None => preparing.to_string(),
         },
     };
-    let _ = snapshot;
-    format!(
-        "取消 · {direction} {} · {progress} · {} / {} · {}/{} 个文件",
-        transfer.peer_name,
-        format_bytes(transfer.bytes_done),
-        format_bytes(transfer.bytes_total),
-        transfer.files_done,
-        transfer.files_total
-    )
+    if english {
+        format!(
+            "Cancel · {direction} {} · {progress} · {} / {} · {}/{} files",
+            transfer.peer_name,
+            format_bytes(transfer.bytes_done),
+            format_bytes(transfer.bytes_total),
+            transfer.files_done,
+            transfer.files_total
+        )
+    } else {
+        format!(
+            "取消 · {direction} {} · {progress} · {} / {} · {}/{} 个文件",
+            transfer.peer_name,
+            format_bytes(transfer.bytes_done),
+            format_bytes(transfer.bytes_total),
+            transfer.files_done,
+            transfer.files_total
+        )
+    }
 }
 
 fn build_menu(app: &AppHandle, snapshot: &AppSnapshot) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
+    let english = snapshot.language == "en";
     let heading = if snapshot.paused {
-        "LanClip · 自动同步已暂停".to_string()
+        if english {
+            "LanClip · Auto-sync paused".to_string()
+        } else {
+            "LanClip · 自动同步已暂停".to_string()
+        }
     } else if snapshot.progress.active_count > 0 {
         let summary = &snapshot.progress;
+        let count = summary.active_count;
         match summary.percent {
+            Some(value) if english => {
+                let word = if count == 1 { "item" } else { "items" };
+                format!(
+                    "Transferring {count} {word} · {value}% · {} / {}",
+                    format_bytes(summary.bytes_done),
+                    format_bytes(summary.bytes_total)
+                )
+            }
             Some(value) => format!(
                 "正在传输 {} 项 · {value}% · {} / {}",
-                summary.active_count,
+                count,
                 format_bytes(summary.bytes_done),
                 format_bytes(summary.bytes_total)
             ),
-            None => format!("正在准备 {} 个文件传输", summary.active_count),
+            None if english => {
+                let word = if count == 1 { "transfer" } else { "transfers" };
+                format!("Preparing {count} file {word}")
+            }
+            None => format!("正在准备 {} 个文件传输", count),
         }
     } else {
         let online = snapshot.peers.iter().filter(|p| p.online).count();
         if online > 0 {
-            format!("LanClip · 已连接 {online} 台设备")
+            if english {
+                let word = if online == 1 { "device" } else { "devices" };
+                format!("LanClip · {online} {word} connected")
+            } else {
+                format!("LanClip · 已连接 {online} 台设备")
+            }
+        } else if english {
+            "LanClip · Waiting to pair or connect".into()
         } else {
             "LanClip · 等待配对或连接".into()
         }
@@ -188,10 +265,11 @@ fn build_menu(app: &AppHandle, snapshot: &AppSnapshot) -> tauri::Result<Menu<tau
     if !snapshot.transfers.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    let toggle_label = if snapshot.paused {
-        "继续自动同步"
-    } else {
-        "暂停自动同步"
+    let toggle_label = match (snapshot.paused, english) {
+        (true, true) => "Resume auto-sync",
+        (false, true) => "Pause auto-sync",
+        (true, false) => "继续自动同步",
+        (false, false) => "暂停自动同步",
     };
     let toggle = MenuItem::with_id(app, "toggle", toggle_label, true, None::<&str>)?;
     menu.append(&toggle)?;
@@ -203,15 +281,49 @@ fn build_menu(app: &AppHandle, snapshot: &AppSnapshot) -> tauri::Result<Menu<tau
         let item = MenuItem::with_id(
             app,
             format!("send:{}", peer.id),
-            format!("发送当前剪贴板到 {}", peer.name),
+            if english {
+                format!("Send current clipboard to {}", peer.name)
+            } else {
+                format!("发送当前剪贴板到 {}", peer.name)
+            },
             true,
             None::<&str>,
         )?;
         menu.append(&item)?;
     }
-    let open = MenuItem::with_id(app, "open", "打开 LanClip", true, None::<&str>)?;
-    let inbox = MenuItem::with_id(app, "inbox", "打开收件箱", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 LanClip", true, None::<&str>)?;
+    let open = MenuItem::with_id(
+        app,
+        "open",
+        if english {
+            "Open LanClip"
+        } else {
+            "打开 LanClip"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let inbox = MenuItem::with_id(
+        app,
+        "inbox",
+        if english {
+            "Open Inbox"
+        } else {
+            "打开收件箱"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        if english {
+            "Quit LanClip"
+        } else {
+            "退出 LanClip"
+        },
+        true,
+        None::<&str>,
+    )?;
     menu.append(&open)?;
     menu.append(&inbox)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;

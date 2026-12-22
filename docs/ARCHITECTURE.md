@@ -86,6 +86,14 @@ ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收�
 
 标签状态只存在前端内存；切换时重新渲染当前面板并滚回顶部，方向键可在四个标签间移动并根据 `role=tab` / `aria-selected` 更新焦点。状态条和标签栏固定在滚动容器顶部，不随面板内容滚走。
 
+
+## 界面语言
+
+- `AppConfig.language` 持久化 `zh` / `en`，缺失时 `serde(default)` 为 `zh`；`UiCommand::SetLanguage` 使用 `normalize_language` 归一化并重写 config，`AppSnapshot.language` 驱动前端。
+- UI 模板仍以中文为源语言；`ui/src/i18n.ts` 用精确词条 + 动态正则（数量、设备名、进度、错误）翻译 DOM 文本节点和 `aria-label` / `title` / `placeholder` / `alt`，渲染后调用 `localizeDom`。不会把按钮点击等事件绑定到翻译 DOM 上，也不改节点结构。JS-only 的确认框、文件选择器标题和启动错误通过 `translate()`。
+- 后端活动、自检、配对错误保持中文源字符串；它们只通过快照进入 WebView，在同一 DOM 边界翻译。系统托盘没有 DOM，`tray.rs` 根据 `snapshot.language` 选择英文标题、tooltip、菜单项和转让说明。新增文案若未匹配翻译词条会安全地保留中文，不报错。
+- 默认中新安装与旧配置均为中文；可从设置切到 English。界面语言不改变设备名、对端名、剪贴板内容等用户数据。
+
 ## 进度与托盘
 
 - `TransferView.percent()` 只用于活动传输，上限是 99；完成并提交后该视图被移除。0 字节清单进入 Finalizing 时才显示 99。

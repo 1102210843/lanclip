@@ -1,12 +1,12 @@
 # 测试与验证状态
 
-最后更新：2026-12-21（macOS arm64，Rust 1.94.1，Node 24，pnpm 11）。
+最后更新：2026-12-22（macOS arm64，Rust 1.94.1，Node 24，pnpm 11）。
 
 ## 已执行并通过
 
 | 检查 | 结果 |
 | --- | --- |
-| `cargo test --workspace` | 通过：core 18 项、platform 11 项、桌面 crate 5 项，共 34 项 |
+| `cargo test --workspace` | 通过：core 18 项、platform 12 项、桌面 crate 5 项，共 35 项 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --all -- --check` | 格式化后通过 |
 | `pnpm --dir ui build`（TypeScript 严格检查 + Vite） | 通过 |
@@ -17,6 +17,7 @@
 | UDP 广播手动探针 | 通过：`BroadcastDiscovery` 监听并收到本地注入的公告，事件含对端名称、来源 IP:端口与 `Broadcast` 来源标记 |
 | `tauri build --debug --bundles app` | 成功生成 `LanClip.app`（本地 debug 产物） |
 | GitHub Actions `build-installers` 手动运行（run 50791094981） | 通过：macOS arm64 / x64 和 Windows x64 三个构建 job 成功；下载 artifacts 确认包含两个 DMG、NSIS setup.exe 和 MSI |
+| English UI headless 检查 | 通过：设备 / 剪贴板 / 传输 / 设置四页、空状态、暂停、自检警告、pairing 弹窗、无错后仅用户内容保留中文；无 CJK 残留（用户设备名 / 剪贴板正文除外） |
 
 自动测试覆盖：
 
@@ -24,6 +25,7 @@
 - 网络自检的局域网 IPv4 过滤（排除 loopback / link-local），确认接口枚举不会把无效地址算作可用网络；前端渲染和 Windows 平台依赖交叉检查通过。
 - UDP 广播发现公告的 JSON 解析、字段校验、去除控制字符、忽略自身实例、来源 IP 与公告端口组合 endpoint，单元测试与手动探针通过；真实双设备局域网发现仍需实机验证。
 - 剪贴板历史预览 / 文件可用性 / 重复内容判定：相同非敏感内容视为重复复制，不触发新网络事件；内容不同、前值为空或敏感快照都不算重复。
+- 界面语言配置：旧配置缺少 `language` 时迁移为中文，`EN` 归一化为 `en`，未知值回退中文。English DOM 扫描覆盖四标签页、空状态、暂停、warning、配对弹窗和 preparing 状态。
 - 收件箱清理决策：7 天到期、保护当前剪贴板批次、硬配额与不可行拒绝、90% 高水位清理到 80%、单次大文件不会导致无谓清空、关闭按天清理；收件箱索引忽略不存在的批次和未登记目录；自定义收件箱拒绝非空未管理目录、接受空目录并清理残留 `.incoming`。
 - SPAKE2 配对（正确码成功、错码失败、错误码被拒绝）、AEAD 方向性；完整回环 TCP 配对和 Noise `XXpsk3` 握手、加密文本消息。
 - 协议分片 / 重组、交错和越界拒绝；身份固定（wrong key 被握手拒绝）通过代码路径与 Noise 测试间接覆盖。
@@ -100,6 +102,12 @@
 - [ ] 配置、日志和 WebView 状态中没有正文、文件预览、配对码或密钥。
 - [ ] macOS 敏感标记、Windows 历史排除标记有效。没有标记的密码仍会同步的提示可见。
 - [ ] 已配对设备离线时解除配对后，其旧记录无法重连；在线解除时对方也删除记录。
+
+### 界面语言
+
+- [ ] 旧配置无 `language` 字段时默认中文；设置 → 偏好设置 → 界面语言切到 English 后，主窗口、自检、活动、配对弹窗和托盘菜单 / tooltip 立即变为英文；重启后保持 English。
+- [ ] 切回简体中文正常；设备名、对端名、收件箱路径和剪贴板正文不被翻译或改写。
+- [ ] 英文下长文案不溢出卡片 / 弹窗，1040 与 800 宽度布局不破。
 
 ### 托盘与生命周期
 

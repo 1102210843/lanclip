@@ -18,6 +18,21 @@ pub struct AppConfig {
     pub inbox_quota_bytes: u64,
     #[serde(default = "default_retention_days")]
     pub retention_days: u32,
+    /// UI language: "zh" or "en". Unknown persisted values fall back to Chinese.
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    "zh".into()
+}
+
+pub fn normalize_language(value: &str) -> &'static str {
+    if value.eq_ignore_ascii_case("en") {
+        "en"
+    } else {
+        "zh"
+    }
 }
 
 fn default_retention_days() -> u32 {
@@ -36,6 +51,7 @@ impl AppConfig {
             inbox_dir: default_inbox_dir().to_string_lossy().into_owned(),
             inbox_quota_bytes: DEFAULT_INBOX_QUOTA,
             retention_days: lanclip_core::inbox::DEFAULT_RETENTION_DAYS,
+            language: default_language(),
         }
     }
     pub fn inbox_path(&self) -> PathBuf {
@@ -232,6 +248,19 @@ mod tests {
         let loaded = load_or_create(&path).unwrap();
         assert_eq!(loaded.device_name, config.device_name);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn language_defaults_to_chinese_and_normalizes() {
+        let mut config = AppConfig::first_run();
+        assert_eq!(config.language, "zh");
+        config.language = "en".into();
+        let mut value = serde_json::to_value(&config).unwrap();
+        value.as_object_mut().unwrap().remove("language");
+        let old: AppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(old.language, "zh");
+        assert_eq!(normalize_language("EN"), "en");
+        assert_eq!(normalize_language("fr"), "zh");
     }
 
     #[test]

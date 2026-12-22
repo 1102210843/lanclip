@@ -133,6 +133,7 @@ input, select { border: 1px solid var(--line); background: var(--card-solid); co
 .usage-track { height: 4px; border-radius: 4px; background: var(--line-soft); overflow: hidden; margin: 9px 0 16px; }
 .usage-fill { height: 100%; border-radius: inherit; min-width: 3px; background: var(--ok); transition: width .25s ease; } .usage-fill.is-high { background: var(--warn); }
 .field-block { margin-bottom: 12px; }
+.language-select { width: auto; min-width: 112px; padding: 8px 10px; }
 .field-block label, .settings-fields label { display: block; margin: 0 0 5px 2px; font-size: 10.5px; font-weight: 650; color: var(--muted); }
 .inbox-control input { flex: 1; width: auto; min-width: 0; padding: 7px 9px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .settings-fields { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, .9fr); gap: 12px; align-items: start; }

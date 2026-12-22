@@ -31,7 +31,7 @@ macOS 检查 `org.nspasteboard.ConcealedType`、`org.nspasteboard.TransientType`
 
 ## 本地数据
 
-- 配置位置：macOS `~/Library/Application Support/io.lanclip.desktop/config.json`，Windows `%APPDATA%\io.lanclip.desktop\config.json`。只含设备名称、对端公钥 / 地址 / 启用状态和收件箱设置，不含剪贴板正文。剪贴板列表只存在运行时内存，不写配置、不持久化，退出即清空；敏感 / 临时剪贴板不会进入列表。
+- 配置位置：macOS `~/Library/Application Support/io.lanclip.desktop/config.json`，Windows `%APPDATA%\io.lanclip.desktop\config.json`。只含设备名称、对端公钥 / 地址 / 启用状态、收件箱设置和界面语言偏好，不含剪贴板正文。剪贴板列表只存在运行时内存，不写配置、不持久化，退出即清空；敏感 / 临时剪贴板不会进入列表。
 - 钥匙串 service：`io.lanclip.desktop`。账户 `device-identity-v1` 存身份，`peer-psk-v1-<id>` 存每对设备的 PSK。解除配对会删本地 PSK，并尽力通过已连接会话通知对端删除记录；离线对端可能保留旧记录，但本机不再信任它，所以不能建立会话。
 - 收件箱是用户可见文件副本，包含收到的原始内容。自定义位置只接受空文件夹或已有 LanClip 批次索引的文件夹，避免把无关目录纳入扫描或让 `.incoming` 清理碰到其他程序的文件。默认 7 天后自动删除已接收批次；配额 90% 高水位时清理到约 80%，配额本身限制新接收。当前剪贴板引用的批次和正在发送的源文件受保护；手动清理、改变收件箱或之后替换剪贴板会使旧引用失效。清理只删除 `.lanclip-batches.json` 中登记且位于收件箱下的批次，不删除未知的收件箱文件。
 - 应用自己的剪贴板写入标识仅保存在内存中，是 SHA-256 指纹，用于跳过自己造成的变化，不会写入磁盘。
