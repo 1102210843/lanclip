@@ -1,5 +1,7 @@
 # LanClip
 
+[English](README.en.md) | 简体中文
+
 在 Mac 和 Windows 之间，通过同一个局域网直接共享剪贴板：**纯文本、文件和文件夹**。不需要账号、云服务或互联网。一台设备可以分别与公司电脑、家里电脑建立独立信任，系统托盘会显示文件传输进度。
 
 LanClip 是一个原生桌面应用：Rust 负责剪贴板、加密、网络和文件流，Tauri 提供菜单栏 / 系统托盘和设置窗口。完整剪贴板正文和文件数据不会进入 WebView；剪贴板列表只通过状态接收短预览，完整文本留在运行时用于再次复制。
@@ -28,14 +30,14 @@ LanClip 是一个原生桌面应用：Rust 负责剪贴板、加密、网络和�
 - 不支持断点续传、离线队列、共享群组 / 中继、账号、云同步、自动更新和跨重启的持久剪贴板历史；剪贴板列表只在本次运行内存中保留。
 - 文件传输失败即整体丢弃：清理临时批次、不续传、不自动重传，也不保留断线待发内容。连接恢复只用于之后的新事件；用户主动重新复制或手动发送会作为全新传输。Windows 剪贴板被占用时仅重试本机写入，不是网络重传。
 - 不传符号链接、ACL、扩展属性、Windows 备用数据流。目录和文件内容、名称、空目录及修改时间会保留；跨系统不能表达的名称会安全改名。
-- 签名、公证和自动发布。没有签名证书时，系统可能显示“未验证的开发者”提示。
+- 自动签名和公证尚未纳入流程。当前本地与 GitHub 构建均未配置 Apple Developer ID / Windows 代码签名证书；系统可能显示“未验证的开发者”提示。GitHub 候选 Release 由标签或手动触发构建。 
 
 ## 从源码运行
 
 前置：Rust（stable）、Node.js 20+ 和 pnpm，macOS 需要 Xcode Command Line Tools；Windows 需要 Visual Studio Build Tools 的“使用 C++ 的桌面开发”、WebView2 和 Rust MSVC 工具链。
 
 ```bash
-git clone <this-repository>
+git clone https://github.com/1102210843/lanclip.git
 cd lanclip/ui
 pnpm install
 pnpm build
