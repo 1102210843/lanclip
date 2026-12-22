@@ -56,7 +56,7 @@ Build artifacts and signing keys are not committed. Normal pushes do not publish
 `.github/workflows/build-installers.yml` runs in two cases:
 
 - Manually from GitHub under **Actions → build-installers → Run workflow**. Download the installers from that run's artifacts.
-- Pushing a `v*` tag (for example `git tag v0.1.0 && git push origin v0.1.0`). Besides artifacts, it creates a GitHub Release with `SHA256SUMS.txt`.
+- Pushing a `v*` tag (for example `git tag v0.1.1 && git push origin v0.1.1`). Besides artifacts, it creates a GitHub Release with `SHA256SUMS.txt`.
 
 Build matrix:
 

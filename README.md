@@ -57,7 +57,7 @@ cd ../src-tauri
 `.github/workflows/build-installers.yml` 在两种情况下运行：
 
 - 在 GitHub 的 **Actions → build-installers → Run workflow** 手动触发。解压对应 run 的 artifacts 即可下载安装包。
-- 推送 `v*` 标签（例如 `git tag v0.1.0 && git push origin v0.1.0`）。除 artifacts 外，还会创建 GitHub Release 并附带 `SHA256SUMS.txt`。
+- 推送 `v*` 标签（例如 `git tag v0.1.1 && git push origin v0.1.1`）。除 artifacts 外，还会创建 GitHub Release 并附带 `SHA256SUMS.txt`。
 
 构建矩阵：
 

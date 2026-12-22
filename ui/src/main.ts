@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import './style.css';
 import { isEnglish, localizeDom, setLanguage, translate } from './i18n';
+import { version as appVersion } from '../package.json';
 
 type PairingStage = 'offering' | 'waiting' | 'approval' | 'failed';
 interface DeviceView { name: string; id: string; fingerprint: string }
@@ -235,7 +236,7 @@ function snapshotMarkup(s: AppSnapshot): string {
             <div class="setting-row"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
             <div class="settings-divider"></div>
             <p class="settings-help small">关闭窗口只会隐藏到托盘。点击 macOS Dock 图标、托盘菜单中的“打开 LanClip”，或重新启动应用，都可以恢复窗口。</p>
-            <div class="about-row"><span>LanClip 0.1.0</span><span>局域网直连 · 无云同步</span></div>
+            <div class="about-row"><span>LanClip ${appVersion}</span><span>局域网直连 · 无云同步</span></div>
           </div>
         </div>
       </section>

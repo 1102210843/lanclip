@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "lanclip"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fs2",
  "hex",
@@ -2102,7 +2102,7 @@ dependencies = [
 
 [[package]]
 name = "lanclip-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chacha20poly1305",
  "hex",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "lanclip-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "directories",
  "hex",
