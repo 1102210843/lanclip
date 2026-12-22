@@ -17,6 +17,7 @@
 | UDP 广播手动探针 | 通过：`BroadcastDiscovery` 监听并收到本地注入的公告，事件含对端名称、来源 IP:端口与 `Broadcast` 来源标记 |
 | `tauri build --debug --bundles app` | 成功生成 `LanClip.app`（本地 debug 产物） |
 | GitHub Actions `build-installers` 手动运行（run 50791094981） | 通过：macOS arm64 / x64 和 Windows x64 三个构建 job 成功；下载 artifacts 确认包含两个 DMG、NSIS setup.exe 和 MSI |
+| v0.1.1 标签发布（run 51027045584） | 通过：三个构建 job 与 publish release 成功；Release 包含四个安装包及 SHA256SUMS.txt，下载后校验全部通过 |
 | English UI headless 检查 | 通过：设备 / 剪贴板 / 传输 / 设置四页、空状态、暂停、自检警告、pairing 弹窗、无错后仅用户内容保留中文；无 CJK 残留（用户设备名 / 剪贴板正文除外） |
 
 自动测试覆盖：
