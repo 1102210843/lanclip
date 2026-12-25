@@ -429,7 +429,10 @@ fn initial_snapshot(
 pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
     #[cfg(target_os = "android")]
     if let Ok(root) = app.path().app_data_dir() {
-        config::set_app_data_root(root);
+        // Tauri's Android app_data_dir is the app's dataDir (the parent of
+        // filesDir and cacheDir). FileProvider's <files-path> maps filesDir,
+        // so keep the config + Inbox under dataDir/files.
+        config::set_app_data_root(root.join("files"));
     }
     let config_path = config::config_path();
     let mut config = config::load_or_create(&config_path)?;

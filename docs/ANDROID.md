@@ -16,6 +16,7 @@ Android 客户端复用现有 Tauri 2 外壳、Rust runtime 与 Web UI，使用�
 - `INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`：TCP、局域网发现与状态检查。
 - `CHANGE_NETWORK_STATE`、`CHANGE_WIFI_STATE`、`CHANGE_WIFI_MULTICAST_STATE`：`connectedDevice` 前台服务前提，以及 mDNS 的 `MulticastLock`。
 - `POST_NOTIFICATIONS`：Android 13+ 的常驻通知；拒绝时前台服务仍可运行，但通知不会出现在通知栏。
+- `ACCESS_LOCAL_NETWORK`：Android 16+ 的本地网络保护运行时权限。Tauri 的 debug manifest 会声明它，本应用也显式声明并在 Android 16+ 首次启动时请求；拒绝后需到系统设置开启。
 - `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE`：同进程前台服务 `SyncService`，类型为 `connectedDevice`，在 Activity 前台启动。
 - 不申请存储、位置或无障碍权限。文件选择走 SAF 授权。
 
@@ -45,7 +46,7 @@ GitHub Actions 的 `build-installers.yml` 有一个 `android-arm64` job，产出
 
 ## 数据与安全
 
-- 配置和收件箱位于应用私有目录，通过 Tauri 的 app data path 注入；Android 不读取 `HOME`。
+- 配置和收件箱位于应用私有目录 `dataDir/files`（与 FileProvider 的 `files-path` 对应），通过 Tauri 的 app data path 注入；Android 不读取 `HOME`。
 - 身份和每台设备的 PSK 通过 Android Keystore AES-GCM 加密后存于应用私有 SharedPreferences，没有明文回退。
 - 文件 URI 仅由 `FileProvider` 暴露 `Inbox` 与 `lanclip-staging`（cache）中的文件；不暴露外部存储根目录。
 - Android 的 `ClipboardBackend` 使用内容哈希作为序列号（Android 没有桌面 OS 那样的剪贴板 change count），并沿用 own-write 指纹避免重复发送。

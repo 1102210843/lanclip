@@ -126,13 +126,14 @@ function snapshotMarkup(s: AppSnapshot): string {
     : '';
   const canToggleDetails = network.items.length > 0 && network.status !== 'attention';
   const showNetworkDetails = network.status === 'attention' || ui.networkDetailsOpen;
+  const networkNote = isAndroid ? 'Android 不需要本地网络权限提示；如已在系统设置中拒绝通知权限，请到系统设置中开启。' : (showNetworkDetails || network.status === 'checking' ? '启动时已自动发起所需的本地网络 / 防火墙授权。若曾拒绝，系统不会自动替你重新允许，请点“打开网络设置”手动开启。' : '启动时已自动触发系统授权提示；曾拒绝的权限需从系统设置重新开启。');
   const networkMarkup = `<section class="network-card network-${network.status}" aria-label="网络环境自检">
     <div class="network-head">
       <div class="network-title"><span class="network-icon">${network.status === 'checking' ? '<span class="spinner"></span>' : icon(networkIcon, 18)}</span><div><div class="eyebrow">启动自检</div><strong>${esc(network.summary)}</strong></div></div>
       <div class="network-actions">${canToggleDetails ? `<button class="btn btn-small btn-soft" data-action="toggle-network-details">${ui.networkDetailsOpen ? '收起详情' : '查看详情'}</button>` : ''}<button class="btn btn-small btn-soft" data-action="recheck-network">重新检查</button>${network.canOpenSettings ? '<button class="btn btn-small btn-quiet" data-action="open-network-settings">打开网络设置</button>' : ''}</div>
     </div>
     ${network.items.length === 0 ? networkItems : showNetworkDetails ? networkItems : networkChips}
-    <div class="network-note">${showNetworkDetails || network.status === 'checking' ? '启动时已自动发起所需的本地网络 / 防火墙授权。若曾拒绝，系统不会自动替你重新允许，请点“打开网络设置”手动开启。' : '启动时已自动触发系统授权提示；曾拒绝的权限需从系统设置重新开启。'}</div>
+    <div class="network-note">${networkNote}</div>
   </section>`;
 
   const inboxPercent = s.inboxQuotaBytes > 0 ? Math.min(100, Math.round((s.inboxUsedBytes / s.inboxQuotaBytes) * 100)) : 0;

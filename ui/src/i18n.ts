@@ -187,6 +187,7 @@ const exact: Record<string, string> = {
   "发送文件": "Send files",
   "选择要发送的文件": "Choose files to send",
   "无法准备所选文件": "Could not prepare the selected files",
+  "Android 不需要本地网络权限提示；如已在系统设置中拒绝通知权限，请到系统设置中开启。": "Android does not prompt for local network access. If notification access was denied in system settings, re-enable it there.",
   "网络环境自检": "Network self-check",
   "选择接收文件的保存位置": "Choose where to save received files",
   "清空剪贴板列表？ 只清空列表，不改动当前系统剪贴板。": "Clear the clipboard list? Only the list is cleared; the current system clipboard is unchanged.",

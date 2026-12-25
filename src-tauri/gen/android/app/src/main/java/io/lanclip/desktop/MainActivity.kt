@@ -18,7 +18,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     handleShareIntent(intent)
-    requestNotificationPermissionOnce()
+    requestRuntimePermissionsOnce()
     SyncService.start(this)
     acquireMulticastLock()
   }
@@ -59,13 +59,24 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
-  private fun requestNotificationPermissionOnce() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+  private fun requestRuntimePermissionsOnce() {
+    val needed = mutableListOf<String>()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+      needed.add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    // Android 16+ local-network protection is opt-in when the permission is declared.
+    // Tauri's debug manifest declares it, so ask for it explicitly (targetSdk 36).
+    if (Build.VERSION.SDK_INT >= 36 &&
+      checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+      needed.add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+    if (needed.isEmpty()) return
     val prefs = getSharedPreferences("lanclip_permissions", Context.MODE_PRIVATE)
-    if (prefs.getBoolean("notification_asked", false)) return
-    prefs.edit().putBoolean("notification_asked", true).apply()
-    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+    val key = needed.joinToString(",")
+    if (prefs.getString("asked_permissions", null) == key) return
+    prefs.edit().putString("asked_permissions", key).apply()
+    requestPermissions(needed.toTypedArray(), 1001)
   }
 
   private fun acquireMulticastLock() {
