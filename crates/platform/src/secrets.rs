@@ -28,9 +28,9 @@ impl SecretStore {
     fn get(account: &str) -> Result<Option<Vec<u8>>, String> {
         #[cfg(target_os = "android")]
         {
-            return crate::android::secret_get(account)?
+            crate::android::secret_get(account)?
                 .map(|value| hex::decode(value).map_err(|_| "钥匙串中的密钥格式无效".to_string()))
-                .transpose();
+                .transpose()
         }
         #[cfg(not(target_os = "android"))]
         match Self::entry(account)?.get_password() {
@@ -44,7 +44,7 @@ impl SecretStore {
     fn set(account: &str, value: &[u8]) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            return crate::android::secret_set(account, &hex::encode(value));
+            crate::android::secret_set(account, &hex::encode(value))
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -56,7 +56,7 @@ impl SecretStore {
     fn delete(account: &str) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            return crate::android::secret_delete(account);
+            crate::android::secret_delete(account)
         }
         #[cfg(not(target_os = "android"))]
         {

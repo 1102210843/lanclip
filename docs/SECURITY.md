@@ -47,5 +47,5 @@ macOS 检查 `org.nspasteboard.ConcealedType`、`org.nspasteboard.TransientType`
 
 - 应用私有存储：配置 / 收件箱位于 Tauri app data 目录；身份和 PSK 用 Android Keystore 的 AES-GCM 密钥加密，密文存于应用私有 SharedPreferences。没有明文回退。
 - Android 10+ 仅前台且拥有输入焦点的 Activity 可读剪贴板；实现按 window focus 启停并缓存最后一次有效剪贴板，敏感标记内容不共享。不会申请无障碍或输入法权限绕过限制。
-- \`FileProvider\` 只暴露 \`<files-path>/Inbox\` 和 cache 的 \`lanclip-staging\`；不暴露外部存储根目录。SAF URI 的访问只来自系统选择器的临时授权。
-- 前台服务的 \`connectedDevice\` 类型同时要求 \`FOREGROUND_SERVICE_CONNECTED_DEVICE\` 和 \`CHANGE_NETWORK_STATE\` / \`CHANGE_WIFI_STATE\` 等前置权限；没有开机自启，不申请电池优化豁免。
+- `FileProvider` 只暴露 `<files-path>/Inbox` 和 cache 的 `lanclip-staging`；不暴露外部存储根目录。SAF URI 的访问只来自系统选择器的临时授权。
+- 前台服务的 `connectedDevice` 类型同时要求 `FOREGROUND_SERVICE_CONNECTED_DEVICE` 和 `CHANGE_NETWORK_STATE` / `CHANGE_WIFI_STATE` 等前置权限；没有开机自启，不申请电池优化豁免。

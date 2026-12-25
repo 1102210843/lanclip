@@ -23,7 +23,7 @@ pub trait ClipboardBackend: Send {
 pub fn create() -> Result<Box<dyn ClipboardBackend>, String> {
     #[cfg(target_os = "android")]
     {
-        return Ok(Box::new(android_impl::AndroidClipboard::new()));
+        Ok(Box::new(android_impl::AndroidClipboard::new()))
     }
     #[cfg(target_os = "macos")]
     {

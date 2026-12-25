@@ -105,10 +105,10 @@ ui                 Vite + TypeScript 界面，只接收 AppSnapshot，不接收�
 
 ## Android 适配
 
-- Android 复用同一个 Tauri 2 项目和 \`ui\` 前端；\`src-tauri\` 拆为 \`lib.rs\`（共享入口，含 \`mobile_entry_point\`）与 \`main.rs\`（桌面启动壳）。桌面托盘、单实例、autostart、关闭到托盘的 \`cfg(desktop)\` 代码在 Android 不编译；\`src-tauri/gen/android\` 是提交的 Gradle 工程。
-- \`AppSnapshot.platform\` 为 \`"android"\`，前端据此隐藏桌面专属设置并显示 Android 提示；窄屏下使用固定在底部的四标签导航和安全区 padding。
-- Kotlin/JNI bridge 提供剪贴板快照 / 写入、Android Keystore、MulticastLock、前台服务通知与 SAF URI 暂存。\`ClipboardBackend\` 在 Android 用内容哈希作为 sequence；仅当 Activity 有输入焦点时读取，并缓存最后一次成功读取 / 写入的剪贴板供去重和清理保护。
-- 配置与收件箱根目录由 Tauri app data path 注入 platform \`DATA_ROOT\`；身份与 PSK 使用 Android Keystore AES-GCM 加密，不以明文备份。\`AndroidClipboard\` 写入文件时使用 \`FileProvider\` URI，读回时只还原 app 私有 Inbox 中的自有 URI。
-- \`SyncService\` 是 \`connectedDevice\` 同进程前台服务；常量通知通过 \`PendingIntent\` 回到 \`MainActivity\`。Android 12+ 只允许 Activity 前台时启动，且系统 / 厂商可回收服务。
-- Android 文件发送：设备行的“发送文件”调用系统文件选择器；Kotlin 把选中的 content URI 流复制到 app cache 的 \`lanclip-staging/<batch>\` 再通过 \`UiCommand::SendFiles\` 进入原有文件分块流程。系统分享文本会把文本写入剪贴板，随后由前台剪贴板监听发送。
+- Android 复用同一个 Tauri 2 项目和 `ui` 前端；`src-tauri` 拆为 `lib.rs`（共享入口，含 `mobile_entry_point`）与 `main.rs`（桌面启动壳）。桌面托盘、单实例、autostart、关闭到托盘的 `cfg(desktop)` 代码在 Android 不编译；`src-tauri/gen/android` 是提交的 Gradle 工程。
+- `AppSnapshot.platform` 为 `"android"`，前端据此隐藏桌面专属设置并显示 Android 提示；窄屏下使用固定在底部的四标签导航和安全区 padding。
+- Kotlin/JNI bridge 提供剪贴板快照 / 写入、Android Keystore、MulticastLock、前台服务通知与 SAF URI 暂存。`ClipboardBackend` 在 Android 用内容哈希作为 sequence；仅当 Activity 有输入焦点时读取，并缓存最后一次成功读取 / 写入的剪贴板供去重和清理保护。
+- 配置与收件箱根目录由 Tauri app data path 注入 platform `DATA_ROOT`；身份与 PSK 使用 Android Keystore AES-GCM 加密，不以明文备份。`AndroidClipboard` 写入文件时使用 `FileProvider` URI，读回时只还原 app 私有 Inbox 中的自有 URI。
+- `SyncService` 是 `connectedDevice` 同进程前台服务；常量通知通过 `PendingIntent` 回到 `MainActivity`。Android 12+ 只允许 Activity 前台时启动，且系统 / 厂商可回收服务。
+- Android 文件发送：设备行的“发送文件”调用系统文件选择器；Kotlin 把选中的 content URI 流复制到 app cache 的 `lanclip-staging/<batch>` 再通过 `UiCommand::SendFiles` 进入原有文件分块流程。系统分享文本会把文本写入剪贴板，随后由前台剪贴板监听发送。
 - 不改变 Noise、版本号排序、文本或文件协议；Android 与桌面版互操作仍以既有 LanClip 协议为准。

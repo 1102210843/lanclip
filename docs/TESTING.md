@@ -137,13 +137,13 @@ cargo run -p lanclip-platform --example clipboard_probe
 
 自动检查（本地或 CI）：
 
-\`\`\`bash
+```bash
 cargo check -p lanclip --target aarch64-linux-android
 cargo check -p lanclip-platform --target aarch64-linux-android
 pnpm --dir ui build
-\`\`\`
+```
 
-GitHub 的 \`build-installers.yml\` 中 \`android-arm64\` job 运行 \`tauri android build --ci --debug --apk --target aarch64\` 并上传 debug 签名 APK。编译成功只说明构建链路可用，不能替代下面的真机验收。
+GitHub 的 `build-installers.yml` 中 `android-arm64` job 运行 `tauri android build --ci --debug --apk --target aarch64` 并上传 debug 签名 APK。编译成功只说明构建链路可用，不能替代下面的真机验收。
 
 Android 真机 / 模拟器待验收：
 
@@ -154,4 +154,4 @@ Android 真机 / 模拟器待验收：
 - [ ] 屏幕关闭、Wi-Fi 切换、VPN、断线重连、Doze / 厂商省电下前台服务的行为。
 - [ ] 中英文、深色模式、旋转、底部导航、安全区与触控目标。
 
-当前仅完成构建与代码审查；Android 真机上的生命周期、Keystore、通知权限和文件剪贴板链路仍为待验证项。
+2026-12-25：GitHub Actions `build-installers` run 51772406338（commit `d622ad6`）的 `android-arm64` job 构建成功，APK artifact 为 `lanclip-android-arm64-debug`（`app-universal-debug.apk`，159 MB，minSdk 26 / targetSdk 36 / arm64-v8a）；已用 aapt 检查权限、Share Filter、SyncService 与 FileProvider。Headless Chromium 以 Android 快照在 390×844 / 412×915 下检查了四标签、中英文、无横向溢出、桌面专属项隐藏。当前仅完成构建与界面检查；Android 真机上的生命周期、Keystore、通知权限和文件剪贴板链路仍为待验证项。
