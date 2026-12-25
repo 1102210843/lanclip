@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use crate::APP_IDENTIFIER;
@@ -72,7 +73,17 @@ impl AppConfig {
     }
 }
 
+static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Lets the Android host inject Tauri's app-private directory before any config is loaded.
+pub fn set_app_data_root(root: PathBuf) {
+    let _ = DATA_ROOT.set(root);
+}
+
 pub fn app_data_dir() -> PathBuf {
+    if let Some(root) = DATA_ROOT.get() {
+        return root.clone();
+    }
     #[cfg(target_os = "macos")]
     {
         std::env::var_os("HOME")
@@ -102,6 +113,10 @@ pub fn config_path() -> PathBuf {
 }
 
 pub fn default_inbox_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(root) = DATA_ROOT.get() {
+        return root.join("Inbox");
+    }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)

@@ -1,6 +1,8 @@
+#[cfg(not(target_os = "android"))]
 use keyring::{Entry, Error as KeyringError};
 use lanclip_core::{crypto::DeviceIdentity, DeviceId};
 
+#[cfg(not(target_os = "android"))]
 use crate::KEYCHAIN_SERVICE;
 
 const IDENTITY_ACCOUNT: &str = "device-identity-v1";
@@ -19,10 +21,18 @@ impl SecretStore {
     pub fn new() -> Self {
         Self
     }
+    #[cfg(not(target_os = "android"))]
     fn entry(account: &str) -> Result<Entry, String> {
         Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| format!("无法打开系统钥匙串：{e}"))
     }
     fn get(account: &str) -> Result<Option<Vec<u8>>, String> {
+        #[cfg(target_os = "android")]
+        {
+            return crate::android::secret_get(account)?
+                .map(|value| hex::decode(value).map_err(|_| "钥匙串中的密钥格式无效".to_string()))
+                .transpose();
+        }
+        #[cfg(not(target_os = "android"))]
         match Self::entry(account)?.get_password() {
             Ok(value) => hex::decode(value)
                 .map(Some)
@@ -32,14 +42,28 @@ impl SecretStore {
         }
     }
     fn set(account: &str, value: &[u8]) -> Result<(), String> {
-        Self::entry(account)?
-            .set_password(&hex::encode(value))
-            .map_err(|e| format!("无法写入系统钥匙串：{e}"))
+        #[cfg(target_os = "android")]
+        {
+            return crate::android::secret_set(account, &hex::encode(value));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Self::entry(account)?
+                .set_password(&hex::encode(value))
+                .map_err(|e| format!("无法写入系统钥匙串：{e}"))
+        }
     }
     fn delete(account: &str) -> Result<(), String> {
-        match Self::entry(account)?.delete_credential() {
-            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(error) => Err(format!("无法删除系统钥匙串项目：{error}")),
+        #[cfg(target_os = "android")]
+        {
+            return crate::android::secret_delete(account);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            match Self::entry(account)?.delete_credential() {
+                Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
+                Err(error) => Err(format!("无法删除系统钥匙串项目：{error}")),
+            }
         }
     }
     pub fn load_or_create_identity(&self) -> Result<DeviceIdentity, String> {

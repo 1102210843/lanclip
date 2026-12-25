@@ -1,5 +1,7 @@
 //! Platform adapters. Only this crate touches OS clipboards, keychains, and mDNS.
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod clipboard;
 pub mod config;
 pub mod discovery;

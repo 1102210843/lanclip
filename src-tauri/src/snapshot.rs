@@ -130,6 +130,8 @@ pub struct AppSnapshot {
     pub activity: Option<ActivityView>,
     pub clipboard_history: Vec<ClipboardHistoryView>,
     pub language: String,
+    /// "android" on the mobile client; "desktop" for macOS, Windows and Linux.
+    pub platform: String,
     pub network_check: NetworkCheckView,
     pub fatal_error: Option<String>,
 }

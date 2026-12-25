@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">LanClip</string>
+    <string name="main_activity_title">LanClip</string>
+    <string name="notification_channel">Background sync</string>
+    <string name="notification_title">LanClip background sync</string>
+    <string name="notification_text">Keeping your LAN clipboard connection available</string>
+</resources>

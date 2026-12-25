@@ -1,0 +1,5 @@
+<resources>
+    <string name="notification_channel">后台同步</string>
+    <string name="notification_title">LanClip 后台同步</string>
+    <string name="notification_text">正在保持局域网剪贴板连接</string>
+</resources>

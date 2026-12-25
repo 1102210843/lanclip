@@ -21,6 +21,10 @@ pub trait ClipboardBackend: Send {
 }
 
 pub fn create() -> Result<Box<dyn ClipboardBackend>, String> {
+    #[cfg(target_os = "android")]
+    {
+        return Ok(Box::new(android_impl::AndroidClipboard::new()));
+    }
     #[cfg(target_os = "macos")]
     {
         Ok(Box::new(mac::MacClipboard))
@@ -29,9 +33,128 @@ pub fn create() -> Result<Box<dyn ClipboardBackend>, String> {
     {
         Ok(Box::new(windows_impl::WindowsClipboard))
     }
-    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    #[cfg(all(not(target_os = "macos"), not(windows), not(target_os = "android")))]
     {
         Err("当前平台尚不支持系统剪贴板".into())
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android_impl {
+    use super::*;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    pub struct AndroidClipboard {
+        last: ClipboardSnapshot,
+    }
+
+    impl AndroidClipboard {
+        pub fn new() -> Self {
+            Self {
+                last: ClipboardSnapshot {
+                    sequence: 0,
+                    sensitive: false,
+                    data: None,
+                },
+            }
+        }
+    }
+
+    fn sequence_for(sensitive: bool, data: Option<&ClipboardData>) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        sensitive.hash(&mut hasher);
+        match data {
+            None => 0u8.hash(&mut hasher),
+            Some(ClipboardData::Text(text)) => {
+                1u8.hash(&mut hasher);
+                text.hash(&mut hasher);
+            }
+            Some(ClipboardData::Files(paths)) => {
+                2u8.hash(&mut hasher);
+                for path in paths {
+                    path.hash(&mut hasher);
+                }
+            }
+        }
+        hasher.finish()
+    }
+
+    impl ClipboardBackend for AndroidClipboard {
+        fn snapshot(&mut self) -> Result<ClipboardSnapshot, ClipboardError> {
+            let Some(raw) =
+                crate::android::clipboard_snapshot_json().map_err(ClipboardError::new)?
+            else {
+                // No window focus (or the clipboard is unreadable): keep the last known snapshot.
+                // Returning an empty snapshot here would wrongly bump the local clipboard version.
+                return Ok(self.last.clone());
+            };
+            let value: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| ClipboardError::new(e.to_string()))?;
+            let sensitive = value
+                .get("sensitive")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let text = value
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let files: Vec<String> = value
+                .get("files")
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let data = if sensitive {
+                None
+            } else if !files.is_empty() {
+                Some(ClipboardData::Files(files))
+            } else {
+                text.map(ClipboardData::Text)
+            };
+            let sequence = sequence_for(sensitive, data.as_ref());
+            self.last = ClipboardSnapshot {
+                sequence,
+                sensitive,
+                data,
+            };
+            Ok(self.last.clone())
+        }
+
+        fn write_text(&mut self, text: &str) -> Result<u64, ClipboardError> {
+            crate::android::clipboard_write_text(text).map_err(ClipboardError::new)?;
+            let data = ClipboardData::Text(text.to_string());
+            let sequence = sequence_for(false, Some(&data));
+            self.last = ClipboardSnapshot {
+                sequence,
+                sensitive: false,
+                data: Some(data),
+            };
+            Ok(sequence)
+        }
+
+        fn write_files(&mut self, paths: &[PathBuf]) -> Result<u64, ClipboardError> {
+            if paths.is_empty() {
+                return Err(ClipboardError::new("没有可写入的文件"));
+            }
+            let list: Vec<String> = paths
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            crate::android::clipboard_write_files(&list).map_err(ClipboardError::new)?;
+            let data = ClipboardData::Files(list);
+            let sequence = sequence_for(false, Some(&data));
+            self.last = ClipboardSnapshot {
+                sequence,
+                sensitive: false,
+                data: Some(data),
+            };
+            Ok(sequence)
+        }
     }
 }
 

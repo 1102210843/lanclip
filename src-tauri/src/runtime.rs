@@ -28,7 +28,10 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(target_os = "android")]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
+#[cfg(desktop)]
 use tauri_plugin_autostart::ManagerExt;
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -154,6 +157,7 @@ impl RuntimeHandle {
             .map_err(|_| "后台服务已停止".to_string())?;
         response.await.map_err(|_| "后台服务已停止".to_string())?
     }
+    #[cfg(desktop)]
     pub fn notify(&self, command: UiCommand) {
         let (reply, _) = oneshot::channel();
         let _ = self.tx.send(RuntimeEvent::Ui { command, reply });
@@ -352,6 +356,14 @@ fn clipboard_preview(data: &ClipboardData) -> (&'static str, String) {
     }
 }
 
+fn platform_name() -> &'static str {
+    if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "desktop"
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -408,12 +420,17 @@ fn initial_snapshot(
         activity: None,
         clipboard_history: Vec::new(),
         language: config::normalize_language(&config.language).to_string(),
+        platform: platform_name().into(),
         network_check: NetworkCheckView::checking(),
         fatal_error: None,
     }
 }
 
 pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
+    #[cfg(target_os = "android")]
+    if let Ok(root) = app.path().app_data_dir() {
+        config::set_app_data_root(root);
+    }
     let config_path = config::config_path();
     let mut config = config::load_or_create(&config_path)?;
     config::ensure_inbox(&config.inbox_path())?;
@@ -443,7 +460,16 @@ pub fn start(app: AppHandle) -> Result<RuntimeHandle, String> {
     network::request_local_network_permission();
     let local_network_permission = network::local_network_permission_status();
     let addresses = discovery::local_endpoints(port);
-    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart = {
+        #[cfg(desktop)]
+        {
+            app.autolaunch().is_enabled().unwrap_or(false)
+        }
+        #[cfg(mobile)]
+        {
+            false
+        }
+    };
     let (events, rx) = mpsc::unbounded_channel();
     let clipboard = ClipboardService::start(events.clone())?;
     let snapshot = initial_snapshot(&config, &identity, port, addresses.clone(), autostart);
@@ -687,6 +713,13 @@ impl Runtime {
                 status: firewall.status.clone(),
                 detail: firewall.summary.clone(),
             });
+        } else if cfg!(target_os = "android") {
+            items.push(NetworkCheckItem {
+                id: "permission".into(),
+                label: "Android 系统".into(),
+                status: "info".into(),
+                detail: "Android 仅在 LanClip 位于前台并拥有输入焦点时读取其他 App 的新复制内容；后台仍可接收已配对设备的内容。前台服务负责保持连接，系统或厂商可能限制长时间后台运行。".into(),
+            });
         } else if cfg!(target_os = "macos") {
             let (status, detail) = match self.local_network_permission {
                 LocalNetworkPermission::Allowed => ("ok", "本地网络访问已获授权，系统允许 LanClip 浏览附近设备。"),
@@ -722,7 +755,7 @@ impl Runtime {
             },
             items,
             checked_at_ms: self.network_checked_at_ms,
-            can_open_settings: true,
+            can_open_settings: !cfg!(target_os = "android"),
         }
     }
 
@@ -798,6 +831,7 @@ impl Runtime {
             activity: self.activity.clone(),
             clipboard_history: self.clipboard_history_view(),
             language: config::normalize_language(&self.config.language).to_string(),
+            platform: platform_name().into(),
             network_check: self.network_view(),
             fatal_error: None,
         }
@@ -816,6 +850,7 @@ impl Runtime {
         }
         *self.handle.snapshot.lock().expect("snapshot lock") = snapshot.clone();
         let _ = self.app.emit(STATE_EVENT, &snapshot);
+        #[cfg(desktop)]
         crate::tray::update(&self.app, &snapshot);
         self.dirty = false;
     }
@@ -2040,15 +2075,23 @@ impl Runtime {
             }
             UiCommand::CancelTransfer { id } => self.cancel_transfer_by_id(&id),
             UiCommand::SetAutostart { enabled } => {
-                let result = if enabled {
-                    self.app.autolaunch().enable()
-                } else {
-                    self.app.autolaunch().disable()
-                };
-                result.map_err(|e| format!("无法设置开机启动：{e}"))?;
-                self.autostart = enabled;
-                self.dirty = true;
-                Ok(())
+                #[cfg(desktop)]
+                {
+                    let result = if enabled {
+                        self.app.autolaunch().enable()
+                    } else {
+                        self.app.autolaunch().disable()
+                    };
+                    result.map_err(|e| format!("无法设置开机启动：{e}"))?;
+                    self.autostart = enabled;
+                    self.dirty = true;
+                    Ok(())
+                }
+                #[cfg(mobile)]
+                {
+                    let _ = enabled;
+                    Err("Android 版不支持登录时自动启动".into())
+                }
             }
             UiCommand::SetQuota { bytes } => {
                 if bytes < 256 * 1024 * 1024 {
@@ -2136,8 +2179,16 @@ impl Runtime {
             }
             UiCommand::OpenInbox => {
                 config::ensure_inbox(&self.config.inbox_path())?;
-                open::that(self.config.inbox_path()).map_err(|e| format!("无法打开收件箱：{e}"))?;
-                Ok(())
+                #[cfg(desktop)]
+                {
+                    open::that(self.config.inbox_path())
+                        .map_err(|e| format!("无法打开收件箱：{e}"))?;
+                    return Ok(());
+                }
+                #[cfg(mobile)]
+                {
+                    Err("Android 版暂不支持直接打开收件箱".into())
+                }
             }
         }
     }

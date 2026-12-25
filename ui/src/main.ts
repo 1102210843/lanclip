@@ -16,7 +16,7 @@ interface NetworkCheckView { status: 'checking' | 'ready' | 'attention'; summary
 interface TransferView { id: string; peerId: string; peerName: string; direction: 'send' | 'receive'; phase: 'preparing' | 'transferring' | 'finalizing'; bytesTotal: number; bytesDone: number; filesTotal: number; filesDone: number }
 interface ProgressSummary { percent: number | null; bytesDone: number; bytesTotal: number; activeCount: number; preparing: boolean }
 interface ClipboardHistoryView { id: number; kind: 'text' | 'files'; preview: string; source: string; atMs: number; isCurrent: boolean; available: boolean }
-interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; clipboardHistory: ClipboardHistoryView[]; networkCheck: NetworkCheckView; language: string; fatalError: string | null }
+interface AppSnapshot { device: DeviceView; paused: boolean; autostart: boolean; inboxDir: string; inboxUsedBytes: number; inboxQuotaBytes: number; retentionDays: number; addresses: string[]; port: number; mdnsAvailable: boolean; peers: PeerView[]; nearby: NearbyView[]; transfers: TransferView[]; progress: ProgressSummary; pairing: PairingView | null; activity: ActivityView | null; clipboardHistory: ClipboardHistoryView[]; networkCheck: NetworkCheckView; language: string; platform: string; fatalError: string | null }
 type UiCommand = { kind: string; [key: string]: unknown };
 
 type TabId = 'devices' | 'clipboard' | 'transfers' | 'settings';
@@ -82,6 +82,7 @@ async function sendCommand(command: UiCommand): Promise<void> {
 function snapshotMarkup(s: AppSnapshot): string {
   const status = statusInfo(s);
   const onlinePeers = s.peers.filter((p) => p.online && p.enabled).length;
+  const isAndroid = s.platform === 'android';
   const peerMarkup = s.peers.length === 0
     ? `<div class="empty-state"><div class="empty-orb">${icon('laptop', 28)}</div><h3>还没有配对设备</h3><p>在另一台 Mac 或 Windows 上安装 LanClip，然后输入一次性配对码。文本和文件只在这两台设备之间直接传输。</p><button class="btn btn-primary" data-action="show-add">${icon('plus', 17)} 添加第一台设备</button></div>`
     : s.peers.map((peer) => `
@@ -172,7 +173,7 @@ function snapshotMarkup(s: AppSnapshot): string {
   const clipboardTabMarkup = `
     <div class="tab-panel" id="panel-clipboard" role="tabpanel" aria-label="剪贴板">
       <div class="page-heading">
-        <div><div class="eyebrow">本次运行</div><h1>剪贴板</h1><p>最近复制和收到的文本、文件会收集在这里。最多保留 50 条，退出应用后清空；点“复制”会像重新复制一样同步给在线设备。</p></div>
+        <div><div class="eyebrow">本次运行</div><h1>剪贴板</h1><p>最近复制和收到的文本、文件会收集在这里。最多保留 50 条，退出应用后清空；点“复制”会像重新复制一样同步给在线设备。</p><p class="android-hint android-only">Android 仅在 LanClip 位于前台并拥有输入焦点时读取其他 App 的新复制内容；后台仍可接收已配对设备的内容。</p></div>
       </div>
       <section class="card clipboard-card">
         <div class="card-head"><div><div class="eyebrow">最近记录</div><h2>剪贴板列表</h2></div><div class="clipboard-card-actions"><span class="count-badge">${s.clipboardHistory.length}</span><button class="btn btn-small btn-quiet" data-action="clear-clipboard-history" ${s.clipboardHistory.length === 0 ? 'disabled' : ''}>${icon('trash', 14)} 清空列表</button></div></div>
@@ -204,7 +205,7 @@ function snapshotMarkup(s: AppSnapshot): string {
           <p class="transfer-policy-note">${icon('shield', 15)} 传输失败、取消或断线会清理半成品并丢弃，不续传，也不会在重连后重发。</p>
         </section>
         <aside class="card inbox-side-card">
-          <div class="card-head"><div><div class="eyebrow">接收文件</div><h2>收件箱</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开</button></div>
+          <div class="card-head"><div><div class="eyebrow">接收文件</div><h2>收件箱</h2></div><button class="btn btn-small btn-soft desktop-only" data-action="open-inbox">${icon('folder', 15)} 打开</button></div>
           <div class="inbox-side-usage"><strong>${formatBytes(s.inboxUsedBytes)}</strong><span>已用 / ${formatBytes(s.inboxQuotaBytes)}</span></div>
           <div class="usage-track" role="img" aria-label="收件箱已用 ${inboxPercent}%"><div class="usage-fill ${inboxPercent >= 85 ? 'is-high' : ''}" style="width:${inboxPercent}%"></div></div>
           <p class="settings-help">${s.retentionDays === 0 ? '按天清理已关闭，仍会按配额清理。' : `默认保留 ${s.retentionDays} 天。`} 到期或用掉配额 90% 时，会自动删除最旧且未被当前剪贴板引用的批次；正在发送的源文件不会删除。</p>
@@ -217,12 +218,12 @@ function snapshotMarkup(s: AppSnapshot): string {
     <div class="tab-panel" id="panel-settings" role="tabpanel" aria-label="设置">
       <div class="page-heading"><div><div class="eyebrow">本机选项</div><h1>设置</h1><p>调整接收文件的位置、配额和自动清理规则，以及登录时的启动行为。</p></div></div>
       <section class="card settings-card">
-        <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与本机</h2></div><button class="btn btn-small btn-soft" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
+        <div class="card-head"><div><div class="eyebrow">本机</div><h2>收件箱与本机</h2></div><button class="btn btn-small btn-soft desktop-only" data-action="open-inbox">${icon('folder', 15)} 打开收件箱</button></div>
         <div class="settings-layout">
           <div class="settings-panel inbox-panel">
             <div class="panel-heading"><div><h3>接收文件</h3><p class="panel-sub">其他设备发来的文件会保存在这里</p></div><span class="usage-figure"><strong>${formatBytes(s.inboxUsedBytes)}</strong> / ${formatBytes(s.inboxQuotaBytes)}</span></div>
             <div class="usage-track" role="img" aria-label="收件箱已用 ${inboxPercent}%"><div class="usage-fill ${inboxPercent >= 85 ? 'is-high' : ''}" style="width:${inboxPercent}%"></div></div>
-            <div class="field-block"><label for="inbox-path">保存位置</label><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small btn-soft" data-action="choose-inbox">选择…</button><button class="btn btn-small" data-action="set-inbox">应用</button></div></div>
+            <div class="field-block desktop-only"><label for="inbox-path">保存位置</label><div class="inline-control inbox-control"><input id="inbox-path" data-field="inboxDir" value="${esc(ui.inboxDir || s.inboxDir)}" aria-label="收件箱路径" spellcheck="false" /><button class="btn btn-small btn-soft" data-action="choose-inbox">选择…</button><button class="btn btn-small" data-action="set-inbox">应用</button></div></div>
             <div class="settings-fields">
               <div class="field"><label for="quota-gb">收件箱配额 (GiB)</label><div class="inline-control"><input id="quota-gb" data-field="quotaValue" type="number" min="0.25" max="10240" step="1" value="${ui.quotaValue || Math.round(s.inboxQuotaBytes / 1024 ** 3)}" /><button class="btn btn-small" data-action="set-quota">应用</button></div></div>
               <div class="field"><label for="retention-days">旧文件保留</label><select id="retention-days" aria-label="已接收文件保留天数">${retentionChoices}</select></div>
@@ -233,9 +234,10 @@ function snapshotMarkup(s: AppSnapshot): string {
             <h3>偏好设置</h3>
             <div class="setting-row"><div><strong>界面语言</strong><p>切换界面和托盘语言，立即生效。</p></div><select id="language-select" class="language-select" aria-label="界面语言"><option value="zh" ${s.language !== 'en' ? 'selected' : ''}>简体中文</option><option value="en" ${s.language === 'en' ? 'selected' : ''}>English</option></select></div>
             <div class="settings-divider"></div>
-            <div class="setting-row"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
+            <div class="setting-row desktop-only"><div><strong>登录时自动启动</strong><p>启动后留在系统托盘，不主动弹出窗口。</p></div><button class="switch ${s.autostart ? 'on' : ''}" role="switch" aria-label="登录时自动启动" aria-checked="${s.autostart}" data-action="toggle-autostart"><span></span></button></div>
             <div class="settings-divider"></div>
-            <p class="settings-help small">关闭窗口只会隐藏到托盘。点击 macOS Dock 图标、托盘菜单中的“打开 LanClip”，或重新启动应用，都可以恢复窗口。</p>
+            <p class="settings-help small desktop-only">关闭窗口只会隐藏到托盘。点击 macOS Dock 图标、托盘菜单中的“打开 LanClip”，或重新启动应用，都可以恢复窗口。</p>
+            <p class="settings-help small android-only">Android 由前台服务与通知保持后台同步；系统或厂商可能限制长时间后台运行。仅在 LanClip 位于前台并拥有输入焦点时读取其他 App 的新复制内容。</p>
             <div class="about-row"><span>LanClip ${appVersion}</span><span>局域网直连 · 无云同步</span></div>
           </div>
         </div>
@@ -312,6 +314,7 @@ function render(): void {
   const selection = activeId && active ? [active.selectionStart, active.selectionEnd] : null;
   const modal = (ui.pairingOpen || snapshot.pairing) ? modalMarkup(snapshot) : '';
   app.innerHTML = `<div class="app-shell">${snapshotMarkup(snapshot)}${modal}</div>`;
+  document.documentElement.dataset.platform = snapshot.platform;
   setLanguage(snapshot.language);
   localizeDom(app);
   document.title = `${translate(statusInfo(snapshot).label)} · LanClip`;
