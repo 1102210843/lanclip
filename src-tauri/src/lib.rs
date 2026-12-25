@@ -28,7 +28,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
-            commands::runtime_command
+            commands::runtime_command,
+            commands::stage_android_files
         ])
         .setup(|app| {
             let handle = runtime::start(app.handle().clone()).map_err(std::io::Error::other)?;

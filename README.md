@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-在 Mac 和 Windows 之间，通过同一个局域网直接共享剪贴板：**纯文本、文件和文件夹**。不需要账号、云服务或互联网。一台设备可以分别与公司电脑、家里电脑建立独立信任，系统托盘会显示文件传输进度。
+在 Mac、Windows 和 Android 之间，通过同一个局域网直接共享剪贴板：**纯文本、文件和文件夹**。不需要账号、云服务或互联网。一台设备可以分别与公司电脑、家里电脑建立独立信任，系统托盘会显示文件传输进度。
 
 LanClip 是一个原生桌面应用：Rust 负责剪贴板、加密、网络和文件流，Tauri 提供菜单栏 / 系统托盘和设置窗口。完整剪贴板正文和文件数据不会进入 WebView；剪贴板列表只通过状态接收短预览，完整文本留在运行时用于再次复制。
 
@@ -22,6 +22,7 @@ LanClip 是一个原生桌面应用：Rust 负责剪贴板、加密、网络和�
 - 主窗口使用 **设备 / 剪贴板 / 传输 / 设置** 四个标签页：设备页只放本机、已配对设备和网络自检，宽屏下已配对设备与网络自检并排，本机状态只显示一次；剪贴板页查看本次运行最近条目；传输页放实时进度与收件箱；设置页收起低频选项。顶部状态条和标签栏滚动时保持可用，可用左右方向键切换标签。
 - 文件传输通过**环形进度菜单栏 / 托盘图标**、鼠标提示、托盘菜单和主窗口同时展示。macOS 菜单栏还显示百分比和方向；Windows 系统托盘图标不常驻数字，打开提示或菜单可看精确百分比。
 - 悬停 / 菜单进度按接收端确认写入并校验的字节计算；全部提交后才会向剪贴板写入文件。
+- **Android 客户端**：可与已有 Mac / Windows 配对、查看设备、在新复制内容处于 LanClip 前台且有输入焦点时同步文本；支持系统分享文本到 LanClip、通过系统文件选择器发送文件、接收文件后写入剪贴板。Android 10+ 限制后台读剪贴板，不绕过系统限制；Android 端隐藏桌面版的自定义收件箱、托盘和登录启动项。详见 [docs/ANDROID.md](docs/ANDROID.md)。
 - 启动后自动做网络环境自检并显示在窗口顶部：本机局域网接口、TCP 端口监听、mDNS / UDP 广播自动发现、系统权限 / Windows 防火墙。macOS 通过 `Network.framework` 的 `NWBrowser` 主动触发本地网络权限弹窗（并读取已授权 / 待授权 / 未授权或不可用状态）；Windows 监听会触发防火墙授权并检查“专用/公用”网络配置文件。曾拒绝的权限只能点“打开网络设置”手动恢复，网络变化或改完权限后可点“重新检查”。
 
 ## 首版不包含
@@ -31,6 +32,7 @@ LanClip 是一个原生桌面应用：Rust 负责剪贴板、加密、网络和�
 - 文件传输失败即整体丢弃：清理临时批次、不续传、不自动重传，也不保留断线待发内容。连接恢复只用于之后的新事件；用户主动重新复制或手动发送会作为全新传输。Windows 剪贴板被占用时仅重试本机写入，不是网络重传。
 - 不传符号链接、ACL、扩展属性、Windows 备用数据流。目录和文件内容、名称、空目录及修改时间会保留；跨系统不能表达的名称会安全改名。
 - 自动签名和公证尚未纳入流程。当前本地与 GitHub 构建均未配置 Apple Developer ID / Windows 代码签名证书；系统可能显示“未验证的开发者”提示。GitHub 候选 Release 由标签或手动触发构建。
+- Android 首版暂未接入系统分享文件到 LanClip、文件夹选择、外部文件剪贴板读取和正式 keystore 签名，也不做 Play 上架；目前只提供明确标注的 debug 签名 APK。
 
 ## 从源码运行
 
@@ -49,6 +51,8 @@ cd ../src-tauri
 
 开发时先在一个终端运行 `cd ui && pnpm dev`，另一个终端运行 `cd src-tauri && cargo run`（debug 构建使用 `http://127.0.0.1:5173`）。也可以从 `src-tauri` 运行 `../ui/node_modules/.bin/tauri dev`。
 
+Android 需要 Android SDK、NDK、JDK 17/21 和 Rust Android targets；安装、本地构建命令和真机限制见 [docs/ANDROID.md](docs/ANDROID.md)。
+
 本仓库不提交构建产物，不包含签名密钥；普通提交不会发布安装包，只有手动触发构建或推送 `v*` 标签才构建候选 Release。
 
 
@@ -64,6 +68,7 @@ cd ../src-tauri
 - `macos-arm64`：Apple Silicon DMG（`macos-15`）
 - `macos-x64`：Intel Mac DMG（`macos-15-intel`）
 - `windows-x64`：Windows NSIS `setup.exe` 和 MSI 安装包（`windows-latest`）
+- `android-arm64`：Android arm64 debug 签名 APK（`ubuntu-latest`），artifact 名为 `lanclip-android-arm64-debug`
 
 `ci.yml` 仍负责普通 push / PR 的格式、Lint、测试和 UI 检查。安装包工作流不会上传到普通 main push。
 
@@ -108,6 +113,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cd ui && pnpm build
 cargo check -p lanclip-platform --target x86_64-pc-windows-msvc  # 本机 macOS 安装该目标时可做平台编译检查
+cargo check -p lanclip --target aarch64-linux-android              # 需要已安装 Android Rust target
 ```
 
 当前交付记录与仍需真机完成的项目见 [docs/TESTING.md](docs/TESTING.md)。**Windows 真机上的剪贴板、托盘和双机流程尚未验证；交叉编译不能替代真机。**
@@ -117,6 +123,7 @@ cargo check -p lanclip-platform --target x86_64-pc-windows-msvc  # 本机 macOS 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：组件、配对 / 会话、同步顺序、文件协议和托盘进度。
 - [docs/SECURITY.md](docs/SECURITY.md)：安全边界、配对保护、数据存放和仍需注意的风险。
 - [docs/TESTING.md](docs/TESTING.md)：自动验证、已做人工探针和双机验收清单。
+- [docs/ANDROID.md](docs/ANDROID.md)：Android 客户端范围、权限、构建方式和限制。
 
 ## 许可
 

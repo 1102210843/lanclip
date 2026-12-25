@@ -163,3 +163,34 @@ pub fn secret_delete(account: &str) -> Result<(), String> {
         }
     })
 }
+pub fn stage_content_uris(uris: &[String]) -> Result<String, String> {
+    with_bridge(|env, context| {
+        let class = class(env)?;
+        let array = env
+            .new_object_array(uris.len() as i32, "java/lang/String", JObject::null())
+            .map_err(|error| format!("Android URI array failed: {error}"))?;
+        for (index, uri) in uris.iter().enumerate() {
+            let value = env.new_string(uri).map_err(|error| error.to_string())?;
+            env.set_object_array_element(&array, index as i32, &value)
+                .map_err(|error| format!("Android URI array item failed: {error}"))?;
+        }
+        let value = env
+            .call_static_method(
+                class,
+                "stageContentUris",
+                "(Landroid/content/Context;[Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(context), JValue::Object(&array)],
+            )
+            .map_err(|error| format!("Android document staging failed: {error}"))?;
+        let value = value.l().map_err(|error| error.to_string())?;
+        if value.is_null() {
+            return Err("Android document staging returned null".into());
+        }
+        let value = JString::from(value);
+        let text: String = env
+            .get_string(&value)
+            .map_err(|error| error.to_string())?
+            .into();
+        Ok(text)
+    })
+}

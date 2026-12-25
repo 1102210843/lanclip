@@ -93,7 +93,7 @@ function snapshotMarkup(s: AppSnapshot): string {
           <div class="peer-meta">指纹 ${esc(peer.fingerprint)}${peer.addresses[0] ? ` · ${esc(peer.addresses[0])}` : ''}</div>
         </div>
         <div class="peer-actions">
-          ${peer.online && peer.enabled ? `<button class="btn btn-small" data-action="send-peer" data-peer="${esc(peer.id)}">${icon('arrowUp', 15)} 发送当前</button>` : ''}
+          ${peer.online && peer.enabled ? `<button class="btn btn-small" data-action="send-peer" data-peer="${esc(peer.id)}">${icon('arrowUp', 15)} 发送当前</button>` + (isAndroid ? `<button class="btn btn-small btn-soft" data-action="send-files" data-peer="${esc(peer.id)}">${icon('folder', 15)} 发送文件</button>` : '') : ''}
           <button class="switch ${peer.enabled ? 'on' : ''}" role="switch" aria-label="允许与 ${esc(peer.name)} 同步" aria-checked="${peer.enabled}" data-action="toggle-peer" data-peer="${esc(peer.id)}" data-enabled="${peer.enabled}"><span></span></button>
           <button class="btn btn-small btn-quiet" data-action="unpair" data-peer="${esc(peer.id)}">解除</button>
         </div>
@@ -352,6 +352,20 @@ document.addEventListener('click', async (event) => {
   if (action === 'toggle-peer') { await sendCommand({ kind: 'set_peer_enabled', peer: target.dataset.peer ?? '', enabled: target.dataset.enabled !== 'true' }); return; }
   if (action === 'unpair') { const peer = s.peers.find((p) => p.id === target.dataset.peer); const prompt = isEnglish() ? `Unpair from “${peer?.name ?? 'this device'}”?\n\nThat device will no longer be able to exchange clipboard content or files with this device.` : `解除与“${peer?.name ?? '这台设备'}”的配对？\n\n对方之后无法再与这台设备交换剪贴板或文件。`; if (!window.confirm(prompt)) return; await sendCommand({ kind: 'unpair', peer: target.dataset.peer ?? '' }); return; }
   if (action === 'send-peer') { await sendCommand({ kind: 'send_current', peer: target.dataset.peer ?? '' }); return; }
+  if (action === 'send-files') {
+    const peer = target.dataset.peer ?? '';
+    try {
+      const picked = await open({ multiple: true, title: translate('选择要发送的文件') });
+      if (!picked) return;
+      const uris = Array.isArray(picked) ? picked : [picked];
+      const paths = await invoke<string[]>('stage_android_files', { uris });
+      await sendCommand({ kind: 'send_files', peer, paths });
+    } catch (error) {
+      ui.error = translate('无法准备所选文件') + '：' + (typeof error === 'string' ? error : String(error));
+      render();
+    }
+    return;
+  }
   if (action === 'cancel-transfer') { await sendCommand({ kind: 'cancel_transfer', id: target.dataset.transfer ?? '' }); return; }
   if (action === 'open-inbox') { await sendCommand({ kind: 'open_inbox' }); return; }
   if (action === 'toggle-autostart') { await sendCommand({ kind: 'set_autostart', enabled: !s.autostart }); return; }

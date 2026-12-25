@@ -2073,6 +2073,29 @@ impl Runtime {
                 self.drop_incoming(Some(CancelReason::Superseded), None);
                 self.dispatch_snapshot(snapshot, version, Some(peer), true)
             }
+            UiCommand::SendFiles { peer, paths } => {
+                let peer = peer
+                    .parse::<DeviceId>()
+                    .map_err(|_| "设备标识无效".to_string())?;
+                if !self.peers.get(&peer).is_some_and(|p| p.enabled) {
+                    return Err("该设备已停用".into());
+                }
+                if !self.connections.contains_key(&peer) {
+                    return Err("该设备当前不在线".into());
+                }
+                if paths.is_empty() {
+                    return Err("没有要发送的文件".into());
+                }
+                let snapshot = ClipboardSnapshot {
+                    sequence: 0,
+                    sensitive: false,
+                    data: Some(ClipboardData::Files(paths)),
+                };
+                let version = self.bump_local_intent();
+                self.cancel_outgoing_all(true, CancelReason::Superseded);
+                self.drop_incoming(Some(CancelReason::Superseded), None);
+                self.dispatch_snapshot(snapshot, version, Some(peer), true)
+            }
             UiCommand::CancelTransfer { id } => self.cancel_transfer_by_id(&id),
             UiCommand::SetAutostart { enabled } => {
                 #[cfg(desktop)]
@@ -2183,7 +2206,7 @@ impl Runtime {
                 {
                     open::that(self.config.inbox_path())
                         .map_err(|e| format!("无法打开收件箱：{e}"))?;
-                    return Ok(());
+                    Ok(())
                 }
                 #[cfg(mobile)]
                 {

@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-Share a clipboard directly between Mac and Windows devices on the same local network: **plain text, files and folders**. No account, cloud service, or internet connection is required. Each computer can establish independent trust with work and home machines, and the system tray shows file-transfer progress.
+Share a clipboard directly between Mac, Windows and Android devices on the same local network: **plain text, files and folders**. No account, cloud service, or internet connection is required. Each computer can establish independent trust with work and home machines, and the system tray shows file-transfer progress.
 
 LanClip is a native desktop app: Rust handles clipboard access, encryption, networking and file streaming, while Tauri provides the menu bar / system tray and settings window. Full clipboard contents and file data do not enter the WebView; the clipboard list receives only short previews through app state, while complete text stays in the runtime for copying again.
 
@@ -22,6 +22,7 @@ LanClip is a native desktop app: Rust handles clipboard access, encryption, netw
 - The main window has four tabs: **Devices / Clipboard / Transfers / Settings**. Devices contains only this device, paired devices and the network self-check (on wide windows the pair list and self-check sit side by side, and the device status appears only once). Clipboard shows recent session items; Transfers shows live progress and the inbox; Settings holds lower-frequency options. The top status bar and tab bar stay visible while scrolling, and the arrow keys switch tabs.
 - File-transfer progress appears in the **circular menu-bar / tray icon**, tooltip, tray menu and main window. On macOS the menu bar also shows the percentage and direction; the Windows tray icon does not keep a number, but tooltip and menu show exact values.
 - Tooltip / menu progress is based on bytes confirmed, written and verified by the receiver. File paths are written to the clipboard only after every entry is committed.
+- **Android client**: pair with existing Mac / Windows devices, manage peers, and sync text while LanClip is in the foreground with input focus. Share text to LanClip from the Android share sheet, send files through the system file picker, and receive files into the clipboard. Android 10+ blocks background clipboard reads and LanClip does not bypass it. Desktop-only inbox path, tray and login-autostart controls are hidden. See [docs/ANDROID.md](docs/ANDROID.md) (currently in Chinese).
 - Network self-check runs at startup and is shown at the top of the window: local LAN interfaces, TCP listener, mDNS / UDP broadcast discovery, system permissions and Windows firewall. On macOS a Network.framework NWBrowser actively triggers the Local Network permission prompt and reads allowed / pending / denied-or-unavailable state. On Windows, listening triggers the firewall prompt and checks the Private / Public network profile. A previously denied permission can only be re-enabled via Open network settings; after network changes or permission changes click Recheck.
 
 ## Not included in this release
@@ -31,6 +32,7 @@ LanClip is a native desktop app: Rust handles clipboard access, encryption, netw
 - A file transfer is discarded as a whole on failure: temporary batches are cleaned up, with no resume, automatic retry or queued content for later. Connection recovery is used only for later events; copying again or using manual send is a new transfer. When Windows briefly locks the clipboard, only the local write is retried, never a network resend.
 - Symlinks, ACLs, extended attributes and Windows alternate data streams are not transferred. Directory and file contents, names, empty directories and modification times are preserved; names that cannot be represented on the other OS are renamed safely.
 - Automatic code signing and notarization are not configured yet. Local and GitHub builds do not yet use an Apple Developer ID / Windows code-signing certificate; the OS may show an unidentified-developer warning. GitHub candidate Releases are built from a tag or by manual trigger.
+- The first Android build does not yet support file share targets, folder picking, reading external file clipboards, or release keystore signing, and is not submitted to Play. Only a clearly labelled debug-signed APK is provided.
 
 ## Run from source
 
@@ -49,6 +51,8 @@ cd ../src-tauri
 
 For development run `cd ui && pnpm dev` in one terminal and `cd src-tauri && cargo run` in another (the debug build uses `http://127.0.0.1:5173`). Alternatively run `../ui/node_modules/.bin/tauri dev` from `src-tauri`.
 
+Android needs the Android SDK, NDK, JDK 17/21 and the Rust Android targets; see [docs/ANDROID.md](docs/ANDROID.md) for setup, local build commands and device limitations.
+
 Build artifacts and signing keys are not committed. Normal pushes do not publish installers; candidate Releases are built only by manually running the workflow or pushing a `v*` tag.
 
 ### GitHub Actions installers
@@ -63,6 +67,7 @@ Build matrix:
 - `macos-arm64`: Apple Silicon DMG (`macos-15`)
 - `macos-x64`: Intel Mac DMG (`macos-15-intel`)
 - `windows-x64`: Windows NSIS `setup.exe` and MSI installers (`windows-latest`)
+- `android-arm64`: Android arm64 debug-signed APK on `ubuntu-latest` (artifact `lanclip-android-arm64-debug`)
 
 `ci.yml` still runs formatting, lint, tests and UI checks for normal pushes / PRs. The installer workflow does not upload on ordinary main pushes.
 
@@ -107,6 +112,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cd ui && pnpm build
 cargo check -p lanclip-platform --target x86_64-pc-windows-msvc  # platform compile check when this target is installed on macOS
+cargo check -p lanclip --target aarch64-linux-android              # requires the Android Rust target
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for the current delivery record and remaining real-device checks. **Clipboard, tray and two-device flows have not yet been verified on real Windows hardware; cross-compilation is not a substitute for real devices.**
@@ -116,6 +122,7 @@ See [docs/TESTING.md](docs/TESTING.md) for the current delivery record and remai
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, pairing / sessions, sync ordering, file protocol and tray progress (currently in Chinese).
 - [docs/SECURITY.md](docs/SECURITY.md): security boundary, pairing protection, data storage and remaining risks (currently in Chinese).
 - [docs/TESTING.md](docs/TESTING.md): automated checks, manual probes and two-device acceptance checklist (currently in Chinese).
+- [docs/ANDROID.md](docs/ANDROID.md): Android client scope, permissions, build steps and limitations (currently in Chinese).
 
 ## License
 

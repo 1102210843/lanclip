@@ -131,3 +131,27 @@ cargo run -p lanclip-platform --example clipboard_probe
 ```
 
 调试构建：先在 `ui` 运行 `pnpm dev`，再在 `src-tauri` 运行 `cargo run`。本地 `.app` 产物位于 `target/debug/bundle/macos/LanClip.app`（仅 macOS 构建主机适用）。
+
+
+## Android 验证
+
+自动检查（本地或 CI）：
+
+\`\`\`bash
+cargo check -p lanclip --target aarch64-linux-android
+cargo check -p lanclip-platform --target aarch64-linux-android
+pnpm --dir ui build
+\`\`\`
+
+GitHub 的 \`build-installers.yml\` 中 \`android-arm64\` job 运行 \`tauri android build --ci --debug --apk --target aarch64\` 并上传 debug 签名 APK。编译成功只说明构建链路可用，不能替代下面的真机验收。
+
+Android 真机 / 模拟器待验收：
+
+- [ ] 安装 debug APK；首次启动可见通知权限请求；拒绝后仍可前台使用并给出说明。
+- [ ] 与 Mac / Windows 配对、设备上线；发送和接收文本、重复内容不重发、暂停 / 继续、逐设备停用。
+- [ ] 切到其他 App 复制文本不会触发读取；回到 LanClip 后仅新的剪贴板内容会发送；恢复焦点不会重发旧内容。
+- [ ] 从系统分享面板分享文本到 LanClip 可以同步；从设备行选择文件并发送；接收文件后能粘贴到支持的 App。
+- [ ] 屏幕关闭、Wi-Fi 切换、VPN、断线重连、Doze / 厂商省电下前台服务的行为。
+- [ ] 中英文、深色模式、旋转、底部导航、安全区与触控目标。
+
+当前仅完成构建与代码审查；Android 真机上的生命周期、Keystore、通知权限和文件剪贴板链路仍为待验证项。

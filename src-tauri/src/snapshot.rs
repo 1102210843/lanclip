@@ -148,6 +148,7 @@ pub enum UiCommand {
     SetPeerEnabled { peer: String, enabled: bool },
     Unpair { peer: String },
     SendCurrent { peer: String },
+    SendFiles { peer: String, paths: Vec<String> },
     CancelTransfer { id: String },
     SetAutostart { enabled: bool },
     SetQuota { bytes: u64 },

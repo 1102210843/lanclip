@@ -1,7 +1,10 @@
 package io.lanclip.desktop
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -14,6 +17,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    handleShareIntent(intent)
     requestNotificationPermissionOnce()
     SyncService.start(this)
     acquireMulticastLock()
@@ -22,6 +26,26 @@ class MainActivity : TauriActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     inputFocused = hasFocus
     super.onWindowFocusChanged(hasFocus)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleShareIntent(intent)
+  }
+
+  private fun handleShareIntent(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_SEND) return
+    val type = intent.type ?: return
+    if (!type.startsWith("text/")) return
+    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+    if (text.isNullOrEmpty()) return
+    try {
+      val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+      manager.setPrimaryClip(ClipData.newPlainText("LanClip share", text))
+    } catch (_: Exception) {
+      // The user can still paste the shared text in LanClip manually.
+    }
   }
 
   override fun onPause() {

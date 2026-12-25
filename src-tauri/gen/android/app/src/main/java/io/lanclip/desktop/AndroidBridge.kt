@@ -6,12 +6,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -68,7 +70,8 @@ object AndroidBridge {
     }
 
     @JvmStatic
-    fun writeText(context: Context, text: String): Boolean = try {
+    fun writeText(context: Context, text: String): Boolean {
+        return try {
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
         manager.setPrimaryClip(ClipData.newPlainText("LanClip", text))
         true
@@ -76,8 +79,10 @@ object AndroidBridge {
         false
     }
 
+    }
     @JvmStatic
-    fun writeFiles(context: Context, paths: Array<String>): Boolean = try {
+    fun writeFiles(context: Context, paths: Array<String>): Boolean {
+        return try {
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
         if (paths.isEmpty()) return false
         val uris: List<Uri> = paths.map { path ->
@@ -91,8 +96,62 @@ object AndroidBridge {
         false
     }
 
+    /** Copies SAF content URIs into our private cache and returns the staged paths as JSON. */
+    }
     @JvmStatic
-    fun getSecret(context: Context, account: String): String? = try {
+    fun stageContentUris(context: Context, uris: Array<String>): String {
+        val paths = org.json.JSONArray()
+        val errors = org.json.JSONArray()
+        val batch = File(File(context.cacheDir, "lanclip-staging"), UUID.randomUUID().toString())
+        batch.mkdirs()
+        for (raw in uris) {
+            try {
+                val uri = Uri.parse(raw)
+                val originalName = displayName(context, uri) ?: uri.lastPathSegment ?: "file"
+                val safeName = originalName.replace('/', '_').replace('\\', '_').trim().ifEmpty { "file" }
+                val dest = uniqueFile(batch, safeName)
+                val input = context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("无法读取该文件")
+                input.use { source -> dest.outputStream().use { target -> source.copyTo(target) } }
+                paths.put(dest.absolutePath)
+            } catch (error: Exception) {
+                errors.put(error.message ?: "读取失败")
+            }
+        }
+        if (paths.length() == 0) batch.deleteRecursively()
+        return JSONObject().put("paths", paths).put("errors", errors).toString()
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (column >= 0) return cursor.getString(column)
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to the URI path segment.
+        }
+        return null
+    }
+
+    private fun uniqueFile(directory: File, name: String): File {
+        var candidate = File(directory, name)
+        if (!candidate.exists()) return candidate
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val extension = if (dot > 0) name.substring(dot) else ""
+        var counter = 2
+        while (candidate.exists()) {
+            candidate = File(directory, "$base ($counter)$extension")
+            counter += 1
+        }
+        return candidate
+    }
+
+    @JvmStatic
+    fun getSecret(context: Context, account: String): String? {
+        return try {
         val stored = context.getSharedPreferences(SECRETS_PREFS, Context.MODE_PRIVATE)
             .getString(account, null) ?: return null
         val raw = Base64.decode(stored, Base64.NO_WRAP)
@@ -104,8 +163,10 @@ object AndroidBridge {
         null
     }
 
+    }
     @JvmStatic
-    fun storeSecret(context: Context, account: String, value: String): Boolean = try {
+    fun storeSecret(context: Context, account: String, value: String): Boolean {
+        return try {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
@@ -116,6 +177,7 @@ object AndroidBridge {
         false
     }
 
+    }
     @JvmStatic
     fun deleteSecret(context: Context, account: String): Boolean =
         context.getSharedPreferences(SECRETS_PREFS, Context.MODE_PRIVATE).edit().remove(account).commit()
